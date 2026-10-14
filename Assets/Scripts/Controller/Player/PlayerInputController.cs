@@ -1,73 +1,60 @@
-
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-[RequireComponent(typeof(PlayerMovementService))]
-[RequireComponent(typeof(PlayerView))]
 public class PlayerInputController : MonoBehaviour
 {
-    private PlayerMovementService movementService;
-    private PlayerView playerView;
+    private Vector2 movementInput;
+    private Vector2 lookInput;
 
-    private void Awake()
-    {
-        movementService = GetComponent<PlayerMovementService>();
-        playerView = GetComponent<PlayerView>();
-    }
+    public Vector2 MovementInput => movementInput;
 
-    private void Start()
+    public Vector2 ConsumeLookInput()
     {
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
+        Vector2 result = lookInput;
+        lookInput = Vector2.zero;
+        return result;
     }
 
     private void Update()
     {
-        HandleMovement();
-        HandleLook();
+        ReadMovement();
+        ReadLook();
     }
 
-    private void HandleMovement()
+    private void ReadMovement()
     {
+        movementInput = Vector2.zero;
+
         if (Keyboard.current == null)
             return;
 
-        Vector2 input = Vector2.zero;
-
         if (Keyboard.current.wKey.isPressed)
-            input.y += 1f;
+            movementInput.y += 1f;
 
         if (Keyboard.current.sKey.isPressed)
-            input.y -= 1f;
+            movementInput.y -= 1f;
 
         if (Keyboard.current.aKey.isPressed)
-            input.x -= 1f;
+            movementInput.x -= 1f;
 
         if (Keyboard.current.dKey.isPressed)
-            input.x += 1f;
+            movementInput.x += 1f;
 
-        movementService.Move(input);
+        movementInput =
+            Vector2.ClampMagnitude(movementInput, 1f);
     }
 
-    private void HandleLook()
+    private void ReadLook()
     {
         if (Mouse.current == null)
             return;
 
-        Vector2 mouseDelta = Mouse.current.delta.ReadValue();
-
-        transform.Rotate(
-            Vector3.up *
-            mouseDelta.x *
-            playerView.MouseSensitivity
-        );
-
-        playerView.RotateCamera(mouseDelta.y);
+        lookInput += Mouse.current.delta.ReadValue();
     }
 
     private void OnDisable()
     {
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+        movementInput = Vector2.zero;
+        lookInput = Vector2.zero;
     }
 }

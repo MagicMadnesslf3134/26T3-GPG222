@@ -1,4 +1,3 @@
-
 using UnityEngine;
 
 [RequireComponent(typeof(CharacterController))]
@@ -16,26 +15,29 @@ public class PlayerMovementService : MonoBehaviour
         playerModel = GetComponent<PlayerModel>();
     }
 
-    public void Move(Vector2 input)
+    public void Move(Vector2 input, float deltaTime)
     {
-        Vector2 movementInput = Vector2.ClampMagnitude(input, 1f);
+        Vector2 movementInput =
+            Vector2.ClampMagnitude(input, 1f);
 
         Vector3 direction =
             transform.right * movementInput.x +
             transform.forward * movementInput.y;
 
-        if (characterController.isGrounded && verticalVelocity < 0f)
+        if (characterController.isGrounded &&
+            verticalVelocity < 0f)
         {
             verticalVelocity = -2f;
         }
 
-        verticalVelocity += playerModel.Gravity * Time.deltaTime;
+        verticalVelocity +=
+            playerModel.Gravity * deltaTime;
 
         Vector3 velocity =
             direction * playerModel.CurrentMoveSpeed;
 
         velocity.y = verticalVelocity;
 
-        characterController.Move(velocity * Time.deltaTime);
+        characterController.Move(velocity * deltaTime);
     }
 }
