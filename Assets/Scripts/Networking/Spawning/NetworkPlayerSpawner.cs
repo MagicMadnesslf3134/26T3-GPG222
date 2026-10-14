@@ -5,10 +5,10 @@ public class NetworkPlayerSpawner : MonoBehaviour
 {
     [SerializeField] private Vector3[] spawnPositions =
     {
-        new Vector3(0f, 1f, -15f),
-        new Vector3(-15f, 1f, 0f),
-        new Vector3(0f, 1f, 15f),
-        new Vector3(15f, 1f, 0f)
+        new Vector3(0f, 2f, -15f),
+        new Vector3(-15f, 2f, 0f),
+        new Vector3(0f, 2f, 15f),
+        new Vector3(15f, 2f, 0f)
     };
 
     private void OnEnable()
