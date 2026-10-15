@@ -1,17 +1,20 @@
 using UnityEngine;
 using Unity.Netcode;
+using Unity.Netcode.Components;
 
 public class NetworkPlayerSpawner : MonoBehaviour
 {
     [SerializeField] private Vector3[] spawnPositions =
     {
-        new Vector3(0f, 2f, -15f),
-        new Vector3(-15f, 2f, 0f),
-        new Vector3(0f, 2f, 15f),
-        new Vector3(15f, 2f, 0f)
+        new Vector3(0f, 1f, -12f),
+        new Vector3(-12f, 1f, 0f),
+        new Vector3(0f, 1f, 12f),
+        new Vector3(12f, 1f, 0f)
     };
 
-    private void OnEnable()
+    private int nextSpawnIndex = 0;
+
+    private void Start()
     {
         if (NetworkManager.Singleton != null)
         {
@@ -20,7 +23,7 @@ public class NetworkPlayerSpawner : MonoBehaviour
         }
     }
 
-    private void OnDisable()
+    private void OnDestroy()
     {
         if (NetworkManager.Singleton != null)
         {
@@ -41,9 +44,29 @@ public class NetworkPlayerSpawner : MonoBehaviour
         if (client.PlayerObject == null)
             return;
 
-        int index = (int)(clientId % (ulong)spawnPositions.Length);
+        Vector3 spawnPosition =
+            spawnPositions[nextSpawnIndex % spawnPositions.Length];
 
-        client.PlayerObject.transform.position =
-            spawnPositions[index];
+        nextSpawnIndex++;
+
+        NetworkTransform networkTransform =
+            client.PlayerObject.GetComponent<NetworkTransform>();
+
+        if (networkTransform != null)
+        {
+            networkTransform.Teleport(
+                spawnPosition,
+                client.PlayerObject.transform.rotation,
+                client.PlayerObject.transform.localScale
+            );
+        }
+        else
+        {
+            client.PlayerObject.transform.position = spawnPosition;
+        }
+
+        Debug.Log(
+            $"Spawned Client {clientId} at {spawnPosition}"
+        );
     }
 }
