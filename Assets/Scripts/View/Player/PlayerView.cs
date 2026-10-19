@@ -7,8 +7,8 @@ public class PlayerView : MonoBehaviour
     [SerializeField] private Camera playerCamera;
     [SerializeField] private AudioListener audioListener;
 
-    [Header("Visuals")]
-    [SerializeField] private GameObject visualRoot;
+    [Header("Player Appearance")]
+    [SerializeField] private Renderer[] playerRenderers;
 
     [Header("Look Settings")]
     [SerializeField] private float mouseSensitivity = 0.15f;
@@ -18,6 +18,10 @@ public class PlayerView : MonoBehaviour
 
     public float MouseSensitivity => mouseSensitivity;
 
+    public Transform PlayerCameraTransform =>
+    playerCamera != null ? playerCamera.transform : null;
+
+    // Configures camera access and character visibility according to local player ownership.
     public void SetLocalPlayer(bool isLocal)
     {
         if (playerCamera != null)
@@ -26,12 +30,14 @@ public class PlayerView : MonoBehaviour
         if (audioListener != null)
             audioListener.enabled = isLocal;
 
-        // Hide the local capsule so it doesn't obstruct
-        // the first-person camera.
-        if (visualRoot != null)
-            visualRoot.SetActive(!isLocal);
+        foreach (Renderer renderer in playerRenderers)
+        {
+            if (renderer != null)
+                renderer.enabled = !isLocal;
+        }
     }
 
+    // Rotates the first-person camera vertically within the permitted viewing range.
     public void RotateCamera(float mouseY)
     {
         cameraPitch -= mouseY * mouseSensitivity;
