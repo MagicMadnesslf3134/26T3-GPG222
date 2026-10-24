@@ -20,6 +20,7 @@ GameObject:
   - component: {fileID: 8389775720808394911}
   - component: {fileID: 1006991376017612605}
   - component: {fileID: 514490408773809633}
+  - component: {fileID: 6341312302863877241}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -271,6 +272,18 @@ MonoBehaviour:
   interactionLayers:
     serializedVersion: 2
     m_Bits: 4294967295
+--- !u!114 &6341312302863877241
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1268097828067785223}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: cb53924a97d98024e9ea729e60793fd2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
 --- !u!1 &1700507438558796219
 GameObject:
   m_ObjectHideFlags: 0
@@ -669,7 +682,7 @@ Transform:
   m_GameObject: {fileID: 9008162878651692456}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 1.2, z: 1.5}
+  m_LocalPosition: {x: 0.5, y: 1, z: 0.6}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []

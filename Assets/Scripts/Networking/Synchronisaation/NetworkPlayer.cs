@@ -20,6 +20,7 @@ public class NetworkPlayer : NetworkBehaviour
 
     private PlayerInputController inputController;
     private PlayerMovementService movementService;
+    private PlayerBoostService boostService;
     private PlayerView playerView;
     private CharacterController characterController;
 
@@ -29,6 +30,7 @@ public class NetworkPlayer : NetworkBehaviour
     private NetworkTreasure carriedTreasure;
 
     public bool IsCarryingTreasure => carriedTreasure != null;
+    public NetworkTreasure CarriedTreasure => carriedTreasure;
     public Transform CarryAnchorTransform => carryAnchor;
     public Rigidbody CarryAnchorRigidbody => carryAnchorRigidbody;
     public Transform PlayerCameraTransform => playerView.PlayerCameraTransform;
@@ -38,6 +40,7 @@ public class NetworkPlayer : NetworkBehaviour
     {
         inputController = GetComponent<PlayerInputController>();
         movementService = GetComponent<PlayerMovementService>();
+        boostService = GetComponent<PlayerBoostService>();
         playerView = GetComponent<PlayerView>();
         characterController = GetComponent<CharacterController>();
 
@@ -104,6 +107,13 @@ public class NetworkPlayer : NetworkBehaviour
             movement,
             look.x * playerView.MouseSensitivity
         );
+
+        if (Application.isFocused &&
+            Keyboard.current != null &&
+            Keyboard.current.leftShiftKey.wasPressedThisFrame)
+        {
+            RequestBoostRpc();
+        }
     }
 
     // Validates the owner's input before applying movement and horizontal rotation on the server.
@@ -158,14 +168,16 @@ public class NetworkPlayer : NetworkBehaviour
         movementService.SetCarryingWeight(0f);
     }
 
-    // Requests the release of the treasure currently carried by this player.
+
+    // Requests the release of only this player's connection to the carried treasure.
     public void ReleaseCarriedTreasure()
     {
         if (!IsServer || carriedTreasure == null)
             return;
 
-        carriedTreasure.Release();
+        carriedTreasure.Release(OwnerClientId);
     }
+
 
     // Releases carried treasure and disables player controls when the player leaves the network.
     public override void OnNetworkDespawn()
@@ -181,5 +193,20 @@ public class NetworkPlayer : NetworkBehaviour
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
         }
+    }
+
+    
+    // Requests a movement boost and validates the requesting player on the server.
+    [Rpc(SendTo.Server)]
+    private void RequestBoostRpc(RpcParams rpcParams = default)
+    {
+        if (!IsServer ||
+            rpcParams.Receive.SenderClientId != OwnerClientId)
+            return;
+
+        if (boostService == null)
+            return;
+
+        boostService.TryActivateBoost();
     }
 }

@@ -6,6 +6,7 @@ public class TreasureView : MonoBehaviour
 {
     [Header("Visual References")]
     [SerializeField] private LineRenderer carryLine;
+    [SerializeField] private LineRenderer secondaryCarryLine;
 
     [Header("Team Colours")]
     [SerializeField] private Color blueColour =
@@ -16,7 +17,9 @@ public class TreasureView : MonoBehaviour
     [SerializeField] private Color yellowColour = Color.yellow;
 
     private TreasureModel treasureModel;
-    private Transform carrierAnchor;
+
+    private Transform primaryCarrierAnchor;
+    private Transform secondaryCarrierAnchor;
 
     // Retrieves the treasure's networked carrying information.
     private void Awake()
@@ -24,13 +27,15 @@ public class TreasureView : MonoBehaviour
         treasureModel = GetComponent<TreasureModel>();
     }
 
-    // Registers for carrying changes and prepares the line's initial visibility.
+    // Registers for carrying changes and prepares both lines for display.
     private void OnEnable()
     {
         treasureModel.CarryStateChanged += UpdateCarryVisuals;
 
-        if (carryLine != null)
-            carryLine.enabled = false;
+        ConfigureLine(carryLine);
+        ConfigureLine(secondaryCarryLine);
+
+        UpdateCarryVisuals();
     }
 
     // Removes the carrying state listener when the treasure view is disabled.
@@ -39,73 +44,127 @@ public class TreasureView : MonoBehaviour
         treasureModel.CarryStateChanged -= UpdateCarryVisuals;
     }
 
-    // Updates the line positions while the treasure is being carried.
+    // Updates both carrying lines to follow their respective players.
     private void LateUpdate()
     {
-        if (carryLine == null || !treasureModel.IsCarried)
-            return;
+        UpdateLinePosition(
+            carryLine,
+            treasureModel.PrimaryCarrierClientId,
+            ref primaryCarrierAnchor
+        );
 
-        if (carrierAnchor == null)
-            FindCarrierAnchor();
-
-        if (carrierAnchor == null)
-        {
-            carryLine.enabled = false;
-            return;
-        }
-
-        carryLine.enabled = true;
-
-        carryLine.SetPosition(0, carrierAnchor.position);
-        carryLine.SetPosition(1, transform.position);
-    }
-
-    // Updates the carrying line when the treasure changes ownership or is released.
-    private void UpdateCarryVisuals()
-    {
-        carrierAnchor = null;
-
-        if (carryLine == null)
-            return;
-
-        carryLine.enabled = false;
-
-        if (!treasureModel.IsCarried)
-            return;
-
-        carryLine.startColor = GetTeamColour(treasureModel.CarrierTeam);
-        carryLine.endColor = GetTeamColour(treasureModel.CarrierTeam);
-
-        FindCarrierAnchor();
+        UpdateLinePosition(
+            secondaryCarryLine,
+            treasureModel.SecondaryCarrierClientId,
+            ref secondaryCarrierAnchor
+        );
     }
 
     
-    // Locates the carrying player's anchor among the network objects spawned on this instance.
-    private void FindCarrierAnchor()
+    // Configures the carrying line's width, positions and visibility.
+    private void ConfigureLine(LineRenderer line)
+    {
+        if (line == null)
+            return;
+
+        line.positionCount = 2;
+        line.useWorldSpace = true;
+        line.widthMultiplier = 0.05f;
+        line.enabled = false;
+    }
+
+
+    // Refreshes the carrying lines when either player's connection changes.
+    private void UpdateCarryVisuals()
+    {
+        primaryCarrierAnchor = null;
+        secondaryCarrierAnchor = null;
+
+        UpdateLineColour(
+            carryLine,
+            treasureModel.PrimaryCarrierTeam
+        );
+
+        UpdateLineColour(
+            secondaryCarryLine,
+            treasureModel.SecondaryCarrierTeam
+        );
+
+        if (carryLine != null)
+            carryLine.enabled = false;
+
+        if (secondaryCarryLine != null)
+            secondaryCarryLine.enabled = false;
+    }
+
+    // Applies the connected player's team colour to the specified line.
+    private void UpdateLineColour(LineRenderer line, PlayerTeam team)
+    {
+        if (line == null)
+            return;
+
+        Color colour = GetTeamColour(team);
+
+        line.startColor = colour;
+        line.endColor = colour;
+    }
+
+    // Positions a carrying line between its player anchor and the treasure.
+    private void UpdateLinePosition(
+        LineRenderer line,
+        ulong clientId,
+        ref Transform carrierAnchor)
+    {
+        if (line == null)
+            return;
+
+        if (clientId == TreasureModel.NoCarrier)
+        {
+            carrierAnchor = null;
+            line.enabled = false;
+            return;
+        }
+
+        if (carrierAnchor == null)
+            carrierAnchor = FindCarrierAnchor(clientId);
+
+        if (carrierAnchor == null)
+        {
+            line.enabled = false;
+            return;
+        }
+
+        line.SetPosition(0, carrierAnchor.position);
+        line.SetPosition(1, transform.position);
+
+        line.enabled = true;
+    }
+
+    // Locates a specified player's carrying anchor among spawned network objects.
+    private Transform FindCarrierAnchor(ulong clientId)
     {
         if (NetworkManager.Singleton == null ||
             NetworkManager.Singleton.SpawnManager == null)
-            return;
+            return null;
 
         foreach (NetworkObject networkObject in
             NetworkManager.Singleton.SpawnManager.SpawnedObjectsList)
         {
             if (!networkObject.IsPlayerObject ||
-                networkObject.OwnerClientId != treasureModel.CarrierClientId)
+                networkObject.OwnerClientId != clientId)
                 continue;
 
             NetworkPlayer player =
                 networkObject.GetComponent<NetworkPlayer>();
 
             if (player != null)
-            {
-                carrierAnchor = player.CarryAnchorTransform;
-                return;
-            }
+                return player.CarryAnchorTransform;
         }
+
+        return null;
     }
 
-    // Returns the team colour used to display the carrying connection.
+    // Returns the colour associated with the connected player's team.
     private Color GetTeamColour(PlayerTeam team)
     {
         switch (team)

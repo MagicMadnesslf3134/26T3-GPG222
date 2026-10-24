@@ -1,3 +1,5 @@
+
+using System.Collections.Generic;
 using UnityEngine;
 
 [RequireComponent(typeof(Rigidbody))]
@@ -5,59 +7,85 @@ public class TreasurePhysicsService : MonoBehaviour
 {
     [Header("Spring Settings")]
     [SerializeField] private float springStrength = 180f;
-    [SerializeField] private float springDamper = 18f;
-    [SerializeField] private float maximumDistance = 0.15f;
+    [SerializeField] private float springDamper = 45f;
+    [SerializeField] private float maximumDistance = 0.05f;
 
     private Rigidbody treasureRigidbody;
-    private SpringJoint carryJoint;
 
-    // Retrieves the treasure's Rigidbody for physics-based carrying.
+    private readonly Dictionary<ulong, SpringJoint> carryJoints =
+        new Dictionary<ulong, SpringJoint>();
+
+    // Retrieves the Rigidbody responsible for the treasure's physics.
     private void Awake()
     {
         treasureRigidbody = GetComponent<Rigidbody>();
     }
 
-    // Creates a SpringJoint connecting the treasure to the player's carrying anchor.
-    public void Attach(Rigidbody anchorRigidbody, float weight)
+    // Creates an independent SpringJoint connecting the treasure to a player.
+    public bool Attach(
+        ulong clientId,
+        Rigidbody anchorRigidbody,
+        float weight)
     {
-        if (anchorRigidbody == null)
-            return;
-
-        Detach();
+        if (anchorRigidbody == null ||
+            carryJoints.ContainsKey(clientId))
+            return false;
 
         treasureRigidbody.mass = Mathf.Max(0.1f, weight);
         treasureRigidbody.isKinematic = false;
         treasureRigidbody.WakeUp();
 
-        carryJoint = gameObject.AddComponent<SpringJoint>();
+        SpringJoint joint = gameObject.AddComponent<SpringJoint>();
 
-        carryJoint.connectedBody = anchorRigidbody;
-        carryJoint.autoConfigureConnectedAnchor = false;
+        joint.connectedBody = anchorRigidbody;
+        joint.autoConfigureConnectedAnchor = false;
 
-        carryJoint.anchor = Vector3.zero;
-        carryJoint.connectedAnchor = Vector3.zero;
+        joint.anchor = Vector3.zero;
+        joint.connectedAnchor = Vector3.zero;
 
-        carryJoint.spring = springStrength;
-        carryJoint.damper = springDamper;
+        joint.spring = springStrength;
+        joint.damper = springDamper;
 
-        carryJoint.minDistance = 0f;
-        carryJoint.maxDistance = maximumDistance;
-        carryJoint.enableCollision = false;
+        joint.minDistance = 0f;
+        joint.maxDistance = maximumDistance;
+        joint.enableCollision = false;
+
+        carryJoints.Add(clientId, joint);
+
+        return true;
     }
 
-    // Removes the SpringJoint so the treasure can move freely again.
-    public void Detach()
+    
+    // Removes only the SpringJoint belonging to the specified player.
+    public void Detach(ulong clientId)
     {
-        if (carryJoint == null)
+        if (!carryJoints.TryGetValue(clientId, out SpringJoint joint))
             return;
 
-        Destroy(carryJoint);
-        carryJoint = null;
+        carryJoints.Remove(clientId);
+
+        if (joint != null)
+        {
+            joint.connectedBody = null;
+            Destroy(joint);
+        }
     }
 
-    // Removes any remaining carrying connection when the treasure is destroyed.
+    // Removes every remaining carrying connection from the treasure.
+    public void DetachAll()
+    {
+        List<ulong> clientIds =
+            new List<ulong>(carryJoints.Keys);
+
+        foreach (ulong clientId in clientIds)
+        {
+            Detach(clientId);
+        }
+    }
+
+    // Removes all carrying connections when the treasure is destroyed.
     private void OnDestroy()
     {
-        Detach();
+        DetachAll();
     }
 }

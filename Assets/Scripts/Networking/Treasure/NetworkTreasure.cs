@@ -1,79 +1,228 @@
+using System.Collections.Generic;
 using UnityEngine;
 using Unity.Netcode;
 
+[RequireComponent(typeof(NetworkObject))]
 [RequireComponent(typeof(TreasureModel))]
 [RequireComponent(typeof(TreasurePhysicsService))]
-[RequireComponent(typeof(NetworkObject))]
+[RequireComponent(typeof(TreasureOwnershipModel))]
 public class NetworkTreasure : NetworkBehaviour
 {
+    private const int MaximumCarriers = 2;
+
+    [Header("Tug-of-War Settings")]
+    [SerializeField] private float breakingDistance = 6f;
+    [SerializeField] private float breakingGracePeriod = 0.35f;
+
+    private readonly Dictionary<ulong, NetworkPlayer> carriers =
+        new Dictionary<ulong, NetworkPlayer>();
+
+    private readonly Dictionary<ulong, float> connectionStartTimes =
+        new Dictionary<ulong, float>();
+
     private TreasureModel treasureModel;
     private TreasurePhysicsService physicsService;
-
-    private NetworkPlayer currentCarrier;
+    private TreasureOwnershipModel ownershipModel;
 
     public TreasureModel Model => treasureModel;
+    public TreasureOwnershipModel Ownership => ownershipModel;
 
-    // Retrieves the treasure components required for networked carrying.
+    // Retrieves the components responsible for carrying, physics and ownership.
     private void Awake()
     {
         treasureModel = GetComponent<TreasureModel>();
         physicsService = GetComponent<TreasurePhysicsService>();
+        ownershipModel = GetComponent<TreasureOwnershipModel>();
     }
 
-    // Assigns the treasure to a player and establishes its physical carrying connection.
+    // Checks connection distances on the authoritative server.
+    private void FixedUpdate()
+    {
+        if (!IsSpawned || !IsServer || carriers.Count == 0)
+            return;
+
+        CheckBreakingDistances();
+    }
+
+    // Attempts to connect a player to an available carrying slot.
     public bool TryGrab(NetworkPlayer player)
     {
-        if (!IsServer || player == null || !player.IsSpawned)
+        if (!IsServer || !IsSpawned || player == null ||
+            !player.IsSpawned || player.IsCarryingTreasure)
             return false;
 
-        if (treasureModel.IsCarried || player.IsCarryingTreasure)
+        if (carriers.Count >= MaximumCarriers)
+            return false;
+
+        ulong clientId = player.OwnerClientId;
+
+        if (carriers.ContainsKey(clientId))
             return false;
 
         PlayerIdentityModel identity =
             player.GetComponent<PlayerIdentityModel>();
 
-        Rigidbody anchor = player.CarryAnchorRigidbody;
-
-        if (identity == null ||
-            identity.Team == PlayerTeam.None ||
-            anchor == null)
+        if (identity == null)
             return false;
 
-        currentCarrier = player;
+        PlayerTeam team = identity.Team;
 
-        physicsService.Attach(anchor, treasureModel.Weight);
+        if (team == PlayerTeam.None)
+            return false;
 
-        treasureModel.SetCarrier(
-            player.OwnerClientId,
-            identity.Team
+        if (!ownershipModel.CanBeGrabbedBy(team))
+            return false;
+
+        Rigidbody anchor = player.CarryAnchorRigidbody;
+
+        if (anchor == null)
+            return false;
+
+        bool attached = physicsService.Attach(
+            clientId,
+            anchor,
+            treasureModel.Weight
         );
 
+        if (!attached)
+            return false;
+
+        carriers.Add(clientId, player);
+        connectionStartTimes[clientId] = Time.time;
+
+        treasureModel.AddCarrier(clientId, team);
         player.SetCarriedTreasure(this);
 
         return true;
     }
 
-    // Releases the treasure and clears its carrying information on the server.
-    public void Release()
+    // Releases one player's carrying connection without affecting other carriers.
+    public void Release(ulong clientId)
     {
-        if (!IsServer || !treasureModel.IsCarried)
+        if (!IsServer)
             return;
 
-        NetworkPlayer previousCarrier = currentCarrier;
+        if (!carriers.TryGetValue(clientId, out NetworkPlayer player))
+            return;
 
-        physicsService.Detach();
-        currentCarrier = null;
+        carriers.Remove(clientId);
+        connectionStartTimes.Remove(clientId);
 
-        treasureModel.ClearCarrier();
+        physicsService.Detach(clientId);
+        treasureModel.RemoveCarrier(clientId);
 
-        if (previousCarrier != null)
-            previousCarrier.ClearCarriedTreasure(this);
+        if (player != null)
+            player.ClearCarriedTreasure(this);
     }
 
-    // Releases the treasure if its carrying player disconnects or despawns.
+    // Releases every player currently connected to the treasure.
+    public void Release()
+    {
+        if (!IsServer)
+            return;
+
+        List<ulong> clientIds =
+            new List<ulong>(carriers.Keys);
+
+        foreach (ulong clientId in clientIds)
+        {
+            Release(clientId);
+        }
+    }
+
+    // Disconnects opponents while preserving carriers belonging to the defending team.
+    public void ReleaseOpposingCarriers(PlayerTeam defendingTeam)
+    {
+        if (!IsServer || defendingTeam == PlayerTeam.None)
+            return;
+
+        List<ulong> opposingClients = new List<ulong>();
+
+        foreach (KeyValuePair<ulong, NetworkPlayer> entry in carriers)
+        {
+            NetworkPlayer player = entry.Value;
+
+            if (player == null)
+            {
+                opposingClients.Add(entry.Key);
+                continue;
+            }
+
+            PlayerIdentityModel identity =
+                player.GetComponent<PlayerIdentityModel>();
+
+            if (identity == null || identity.Team != defendingTeam)
+                opposingClients.Add(entry.Key);
+        }
+
+        foreach (ulong clientId in opposingClients)
+        {
+            Release(clientId);
+        }
+    }
+
+    // Disconnects carriers whose anchors exceed the permitted distance.
+    private void CheckBreakingDistances()
+    {
+        List<ulong> disconnectedClients = new List<ulong>();
+
+        foreach (KeyValuePair<ulong, NetworkPlayer> entry in carriers)
+        {
+            ulong clientId = entry.Key;
+            NetworkPlayer player = entry.Value;
+
+            if (player == null || !player.IsSpawned ||
+                player.CarryAnchorTransform == null)
+            {
+                disconnectedClients.Add(clientId);
+                continue;
+            }
+
+            if (connectionStartTimes.TryGetValue(
+                clientId,
+                out float connectionTime))
+            {
+                if (Time.time - connectionTime < breakingGracePeriod)
+                    continue;
+            }
+
+            float distance = Vector3.Distance(
+                player.CarryAnchorTransform.position,
+                transform.position
+            );
+
+            if (distance > breakingDistance)
+                disconnectedClients.Add(clientId);
+        }
+
+        foreach (ulong clientId in disconnectedClients)
+        {
+            Release(clientId);
+        }
+    }
+
+    // Clears physical connections and player references when treasure despawns.
     public override void OnNetworkDespawn()
     {
-        if (IsServer && treasureModel.IsCarried)
-            Release();
+        if (!IsServer)
+            return;
+
+        foreach (NetworkPlayer player in carriers.Values)
+        {
+            if (player != null)
+                player.ClearCarriedTreasure(this);
+        }
+
+        carriers.Clear();
+        connectionStartTimes.Clear();
+
+        physicsService.DetachAll();
+    }
+
+    // Prevents invalid connection-breaking settings.
+    private void OnValidate()
+    {
+        breakingDistance = Mathf.Max(0.1f, breakingDistance);
+        breakingGracePeriod = Mathf.Max(0f, breakingGracePeriod);
     }
 }

@@ -1,3 +1,4 @@
+
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Unity.Netcode;
@@ -13,6 +14,7 @@ public class TreasureInteractionController : NetworkBehaviour
 
     private NetworkPlayer networkPlayer;
     private float nextInteractionTime;
+    private float nextServerInteractionTime;
 
     // Retrieves the networked player responsible for treasure interaction.
     private void Awake()
@@ -20,7 +22,7 @@ public class TreasureInteractionController : NetworkBehaviour
         networkPlayer = GetComponent<NetworkPlayer>();
     }
 
-    // Checks whether the local player has requested to grab or release treasure.
+    // Processes the local player's request to grab or release treasure.
     private void Update()
     {
         if (!IsSpawned || !IsOwner)
@@ -38,7 +40,17 @@ public class TreasureInteractionController : NetworkBehaviour
         nextInteractionTime = Time.time + interactionCooldown;
 
         if (playerCamera == null)
+        {
+            if (networkPlayer.PlayerCameraTransform == null)
+                return;
+
+            RequestInteractionRpc(
+                networkPlayer.PlayerCameraTransform.position,
+                networkPlayer.PlayerCameraTransform.forward
+            );
+
             return;
+        }
 
         RequestInteractionRpc(
             playerCamera.transform.position,
@@ -46,7 +58,7 @@ public class TreasureInteractionController : NetworkBehaviour
         );
     }
 
-    // Validates the player's interaction request and performs the corresponding server action.
+    // Validates the player's request before grabbing or releasing treasure on the server.
     [Rpc(SendTo.Server)]
     private void RequestInteractionRpc(
         Vector3 rayOrigin,
@@ -55,6 +67,12 @@ public class TreasureInteractionController : NetworkBehaviour
     {
         if (rpcParams.Receive.SenderClientId != OwnerClientId)
             return;
+
+        if (Time.time < nextServerInteractionTime)
+            return;
+
+        nextServerInteractionTime =
+            Time.time + interactionCooldown;
 
         if (networkPlayer.IsCarryingTreasure)
         {
@@ -77,11 +95,13 @@ public class TreasureInteractionController : NetworkBehaviour
         if (networkPlayer.CarryAnchorTransform == null ||
             networkPlayer.PlayerCameraTransform == null)
             return;
-        
+
         Vector3 serverEyePosition =
             networkPlayer.PlayerCameraTransform.position;
 
-        if (Vector3.Distance(rayOrigin, serverEyePosition) > 1.5f)
+        if (Vector3.Distance(
+            rayOrigin,
+            serverEyePosition) > 1.5f)
             return;
 
         if (!Physics.Raycast(
