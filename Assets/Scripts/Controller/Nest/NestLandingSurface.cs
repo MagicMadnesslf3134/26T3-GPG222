@@ -29,10 +29,22 @@ public class NestLandingSurface : MonoBehaviour
             return;
 
         TreasureOwnershipModel ownership =
-            treasure.GetComponent<TreasureOwnershipModel>();
+        treasure.GetComponent<TreasureOwnershipModel>();
 
-        if (ownership == null ||
-            !ownership.IsSecuring ||
+        if (ownership == null)
+            {
+                Debug.LogWarning("TreasureOwnershipModel is missing.");
+                return;
+            }
+
+        Debug.Log(
+        $"Landing check | Nest: {nestModel.Team} | " +
+        $"Securing: {ownership.IsSecuring} | " +
+        $"Pending team: {ownership.PendingDepositTeam} | " +
+        $"Current owner: {ownership.OwningTeam}"
+        );
+
+        if (!ownership.IsSecuring ||
             ownership.PendingDepositTeam != nestModel.Team)
             return;
 

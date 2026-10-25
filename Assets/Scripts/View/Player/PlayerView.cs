@@ -19,9 +19,9 @@ public class PlayerView : MonoBehaviour
     public float MouseSensitivity => mouseSensitivity;
 
     public Transform PlayerCameraTransform =>
-    playerCamera != null ? playerCamera.transform : null;
+        playerCamera != null ? playerCamera.transform : null;
 
-    // Configures camera access and character visibility according to local player ownership.
+    // Configures camera access and visibility according to player ownership.
     public void SetLocalPlayer(bool isLocal)
     {
         if (playerCamera != null)
@@ -37,7 +37,7 @@ public class PlayerView : MonoBehaviour
         }
     }
 
-    // Rotates the first-person camera vertically within the permitted viewing range.
+    // Rotates the camera vertically within the permitted viewing range.
     public void RotateCamera(float mouseY)
     {
         cameraPitch -= mouseY * mouseSensitivity;
@@ -53,5 +53,14 @@ public class PlayerView : MonoBehaviour
             cameraHolder.localRotation =
                 Quaternion.Euler(cameraPitch, 0f, 0f);
         }
+    }
+
+    // Restores the camera to its default forward-facing angle.
+    public void ResetCamera()
+    {
+        cameraPitch = 0f;
+
+        if (cameraHolder != null)
+            cameraHolder.localRotation = Quaternion.identity;
     }
 }

@@ -8,6 +8,7 @@ public class PlayerInputController : MonoBehaviour
 
     public Vector2 MovementInput => movementInput;
 
+    // Returns the accumulated mouse movement and clears it.
     public Vector2 ConsumeLookInput()
     {
         Vector2 result = lookInput;
@@ -15,12 +16,23 @@ public class PlayerInputController : MonoBehaviour
         return result;
     }
 
+    // Reads player input only while the match is active.
     private void Update()
     {
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
+        {
+            movementInput = Vector2.zero;
+            lookInput = Vector2.zero;
+            return;
+        }
+
         ReadMovement();
         ReadLook();
     }
 
+    // Reads WASD movement input from the keyboard.
     private void ReadMovement()
     {
         movementInput = Vector2.zero;
@@ -44,6 +56,7 @@ public class PlayerInputController : MonoBehaviour
             Vector2.ClampMagnitude(movementInput, 1f);
     }
 
+    // Reads mouse movement for the player's camera.
     private void ReadLook()
     {
         if (Mouse.current == null)
@@ -52,6 +65,7 @@ public class PlayerInputController : MonoBehaviour
         lookInput += Mouse.current.delta.ReadValue();
     }
 
+    // Clears any stored input when the controller is disabled.
     private void OnDisable()
     {
         movementInput = Vector2.zero;

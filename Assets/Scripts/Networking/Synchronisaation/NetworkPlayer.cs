@@ -35,7 +35,7 @@ public class NetworkPlayer : NetworkBehaviour
     public Rigidbody CarryAnchorRigidbody => carryAnchorRigidbody;
     public Transform PlayerCameraTransform => playerView.PlayerCameraTransform;
 
-    // Retrieves the components responsible for movement, input and player presentation.
+    // Retrieves the components responsible for player input, movement and presentation.
     private void Awake()
     {
         inputController = GetComponent<PlayerInputController>();
@@ -47,7 +47,7 @@ public class NetworkPlayer : NetworkBehaviour
         inputController.enabled = false;
     }
 
-    // Configures player ownership, movement authority and camera access when the player spawns.
+    // Configures ownership, movement authority and camera access on spawn.
     public override void OnNetworkSpawn()
     {
         inputController.enabled = IsOwner;
@@ -65,7 +65,7 @@ public class NetworkPlayer : NetworkBehaviour
         }
     }
 
-    // Processes input only for the player owned by the local client.
+    // Processes input only for the locally owned player.
     private void Update()
     {
         if (!IsSpawned || !IsOwner)
@@ -74,11 +74,19 @@ public class NetworkPlayer : NetworkBehaviour
         ProcessLocalInput();
     }
 
-    // Simulates server-authoritative movement using the player's current movement speed.
+    // Applies server-authoritative movement only during active gameplay.
     private void FixedUpdate()
     {
         if (!IsSpawned || !IsServer)
             return;
+
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
+        {
+            serverMovementInput = Vector2.zero;
+            return;
+        }
 
         if (Time.time - lastInputReceivedTime > inputTimeout)
             serverMovementInput = Vector2.zero;
@@ -89,9 +97,14 @@ public class NetworkPlayer : NetworkBehaviour
         );
     }
 
-    // Collects movement and camera input before submitting instructions to the server.
+    // Collects local movement, look and boost input during the match.
     private void ProcessLocalInput()
     {
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
+            return;
+
         Vector2 movement = inputController.MovementInput;
         Vector2 look = inputController.ConsumeLookInput();
 
@@ -116,13 +129,21 @@ public class NetworkPlayer : NetworkBehaviour
         }
     }
 
-    // Validates the owner's input before applying movement and horizontal rotation on the server.
+    // Validates movement and rotation requests on the server.
     [Rpc(SendTo.Server)]
     private void SubmitInputRpc(
         Vector2 movement,
         float yawDelta,
         RpcParams rpcParams = default)
     {
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
+        {
+            serverMovementInput = Vector2.zero;
+            return;
+        }
+
         if (rpcParams.Receive.SenderClientId != OwnerClientId)
             return;
 
@@ -145,7 +166,7 @@ public class NetworkPlayer : NetworkBehaviour
         lastInputReceivedTime = Time.time;
     }
 
-    // Records the carried treasure and applies its weight to the player's movement speed.
+    // Records carried treasure and applies its weight to movement speed.
     public void SetCarriedTreasure(NetworkTreasure treasure)
     {
         if (!IsServer || treasure == null)
@@ -158,7 +179,7 @@ public class NetworkPlayer : NetworkBehaviour
         );
     }
 
-    // Clears the carried treasure and restores the player's normal movement speed.
+    // Clears carried treasure and restores normal movement speed.
     public void ClearCarriedTreasure(NetworkTreasure treasure)
     {
         if (!IsServer || carriedTreasure != treasure)
@@ -168,8 +189,7 @@ public class NetworkPlayer : NetworkBehaviour
         movementService.SetCarryingWeight(0f);
     }
 
-
-    // Requests the release of only this player's connection to the carried treasure.
+    // Releases only this player's connection to carried treasure.
     public void ReleaseCarriedTreasure()
     {
         if (!IsServer || carriedTreasure == null)
@@ -178,8 +198,7 @@ public class NetworkPlayer : NetworkBehaviour
         carriedTreasure.Release(OwnerClientId);
     }
 
-
-    // Releases carried treasure and disables player controls when the player leaves the network.
+    // Releases treasure and restores cursor access when despawning.
     public override void OnNetworkDespawn()
     {
         if (IsServer)
@@ -195,8 +214,7 @@ public class NetworkPlayer : NetworkBehaviour
         }
     }
 
-    
-    // Requests a movement boost and validates the requesting player on the server.
+    // Validates and activates a movement boost on the server.
     [Rpc(SendTo.Server)]
     private void RequestBoostRpc(RpcParams rpcParams = default)
     {
@@ -204,9 +222,39 @@ public class NetworkPlayer : NetworkBehaviour
             rpcParams.Receive.SenderClientId != OwnerClientId)
             return;
 
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
+            return;
+
         if (boostService == null)
             return;
 
         boostService.TryActivateBoost();
+    }
+    
+    // Requests a camera reset for the player who owns this network object.
+    public void ResetPlayerCamera()
+    {
+        if (!IsServer || !IsSpawned)
+            return;
+
+        ResetCameraRpc(
+            RpcTarget.Single(OwnerClientId, RpcTargetUse.Temp)
+        );
+    }
+
+    // Resets the local camera and clears pending look input.
+    [Rpc(SendTo.SpecifiedInParams)]
+    private void ResetCameraRpc(RpcParams rpcParams = default)
+    {
+        if (!IsOwner)
+            return;
+
+        if (playerView != null)
+            playerView.ResetCamera();
+
+        if (inputController != null)
+            inputController.ConsumeLookInput();
     }
 }

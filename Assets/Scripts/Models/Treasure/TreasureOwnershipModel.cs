@@ -26,6 +26,7 @@ public class TreasureOwnershipModel : NetworkBehaviour
 
     private bool isSecuring;
     private PlayerTeam pendingDepositTeam = PlayerTeam.None;
+    private int lastDisplayedSecond = -1;
 
     public int ScoreValue => treasureModel != null
         ? treasureModel.Value
@@ -41,6 +42,15 @@ public class TreasureOwnershipModel : NetworkBehaviour
         IsSpawned &&
         NetworkManager != null &&
         NetworkManager.ServerTime.Time < protectionEndTime.Value;
+
+    public float ProtectionTimeRemaining =>
+    !IsSpawned || NetworkManager == null
+        ? 0f
+        : Mathf.Max(
+            0f,
+            (float)(protectionEndTime.Value -
+            NetworkManager.ServerTime.Time)
+        );
 
     // Retrieves the treasure model containing the treasure's score value.
     private void Awake()
@@ -90,6 +100,13 @@ public class TreasureOwnershipModel : NetworkBehaviour
         protectionEndTime.Value =
             NetworkManager.ServerTime.Time + protectionDuration;
 
+        Debug.Log(
+            $"PROTECTION STARTED | " +
+            $"Owner: {owningTeam.Value} | " +
+            $"Protected: {IsProtected} | " +
+            $"Duration: {protectionDuration} seconds"
+        );
+
         isSecuring = false;
         pendingDepositTeam = PlayerTeam.None;
     }
@@ -111,4 +128,49 @@ public class TreasureOwnershipModel : NetworkBehaviour
     {
         protectionDuration = Mathf.Max(0f, protectionDuration);
     }
+
+    // Displays the remaining protection time once per second on the server.
+    private void Update()
+    {
+        if (!IsSpawned || !IsServer)
+            return;
+
+        if (!IsProtected)
+        {
+            lastDisplayedSecond = -1;
+        return;
+        }
+
+        int remainingSeconds =
+            Mathf.CeilToInt(ProtectionTimeRemaining);
+
+        if (remainingSeconds == lastDisplayedSecond)
+            return;
+
+        lastDisplayedSecond = remainingSeconds;
+
+        Debug.Log(
+            $"PROTECTION COUNTDOWN | " +
+            $"Treasure: {name} | " +
+            $"Remaining: {ProtectionTimeRemaining:F2}s"
+        );
+    }
+    
+    // Clears treasure ownership, pending deposits and protection.
+    public void ResetOwnership()
+    {
+        if (!IsServer || !IsSpawned)
+            return;
+
+        owningTeam.Value = PlayerTeam.None;
+        protectionEndTime.Value = 0;
+
+        isSecuring = false;
+        pendingDepositTeam = PlayerTeam.None;
+
+        Debug.Log(
+            $"TREASURE OWNERSHIP RESET | {gameObject.name}"
+        );
+    }
+
 }

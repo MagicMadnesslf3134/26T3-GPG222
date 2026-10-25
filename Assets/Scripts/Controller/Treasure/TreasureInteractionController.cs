@@ -1,4 +1,3 @@
-
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Unity.Netcode;
@@ -22,10 +21,15 @@ public class TreasureInteractionController : NetworkBehaviour
         networkPlayer = GetComponent<NetworkPlayer>();
     }
 
-    // Processes the local player's request to grab or release treasure.
+    // Processes local treasure interactions only during an active match.
     private void Update()
     {
         if (!IsSpawned || !IsOwner)
+            return;
+
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
             return;
 
         if (!Application.isFocused || Keyboard.current == null)
@@ -58,13 +62,18 @@ public class TreasureInteractionController : NetworkBehaviour
         );
     }
 
-    // Validates the player's request before grabbing or releasing treasure on the server.
+    // Validates treasure interaction requests on the authoritative server.
     [Rpc(SendTo.Server)]
     private void RequestInteractionRpc(
         Vector3 rayOrigin,
         Vector3 rayDirection,
         RpcParams rpcParams = default)
     {
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
+            return;
+
         if (rpcParams.Receive.SenderClientId != OwnerClientId)
             return;
 

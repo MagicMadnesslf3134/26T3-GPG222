@@ -27,6 +27,9 @@ public class NetworkTreasure : NetworkBehaviour
     public TreasureModel Model => treasureModel;
     public TreasureOwnershipModel Ownership => ownershipModel;
 
+    private Vector3 initialPosition;
+    private Quaternion initialRotation;
+
     // Retrieves the components responsible for carrying, physics and ownership.
     private void Awake()
     {
@@ -71,7 +74,18 @@ public class NetworkTreasure : NetworkBehaviour
             return false;
 
         if (!ownershipModel.CanBeGrabbedBy(team))
+        {
+            Debug.Log(
+                $"PICKUP BLOCKED | " +
+                $"Team: {team} | " +
+                $"Securing: {ownershipModel.IsSecuring} | " +
+                $"Protected: {ownershipModel.IsProtected} | " +
+                $"Time remaining: " +
+                $"{ownershipModel.ProtectionTimeRemaining:F2}s"
+            );
+
             return false;
+        }
 
         Rigidbody anchor = player.CarryAnchorRigidbody;
 
@@ -87,10 +101,15 @@ public class NetworkTreasure : NetworkBehaviour
         if (!attached)
             return false;
 
+        if (!treasureModel.AddCarrier(clientId, team))
+        {
+            physicsService.Detach(clientId);
+            return false;
+        }
+
         carriers.Add(clientId, player);
         connectionStartTimes[clientId] = Time.time;
 
-        treasureModel.AddCarrier(clientId, team);
         player.SetCarriedTreasure(this);
 
         return true;
@@ -125,9 +144,7 @@ public class NetworkTreasure : NetworkBehaviour
             new List<ulong>(carriers.Keys);
 
         foreach (ulong clientId in clientIds)
-        {
             Release(clientId);
-        }
     }
 
     // Disconnects opponents while preserving carriers belonging to the defending team.
@@ -156,9 +173,7 @@ public class NetworkTreasure : NetworkBehaviour
         }
 
         foreach (ulong clientId in opposingClients)
-        {
             Release(clientId);
-        }
     }
 
     // Disconnects carriers whose anchors exceed the permitted distance.
@@ -192,13 +207,20 @@ public class NetworkTreasure : NetworkBehaviour
             );
 
             if (distance > breakingDistance)
+            {
+                Debug.LogWarning(
+                    $"TREASURE CONNECTION BROKEN | " +
+                    $"Client: {clientId} | " +
+                    $"Distance: {distance:F2} | " +
+                    $"Limit: {breakingDistance:F2}"
+                );
+
                 disconnectedClients.Add(clientId);
+            }
         }
 
         foreach (ulong clientId in disconnectedClients)
-        {
             Release(clientId);
-        }
     }
 
     // Clears physical connections and player references when treasure despawns.
@@ -224,5 +246,78 @@ public class NetworkTreasure : NetworkBehaviour
     {
         breakingDistance = Mathf.Max(0.1f, breakingDistance);
         breakingGracePeriod = Mathf.Max(0f, breakingGracePeriod);
+    }
+
+    // Records the treasure's starting transform when it spawns.
+    public override void OnNetworkSpawn()
+    {
+        if (!IsServer)
+            return;
+
+        initialPosition = transform.position;
+        initialRotation = transform.rotation;
+    }
+    
+    // Restores the treasure to its initial position and state.
+    public void ResetTreasure()
+    {
+        if (!IsServer || !IsSpawned)
+            return;
+
+        Release();
+
+        ownershipModel.ResetOwnership();
+        treasureModel.ClearCarriers();
+
+        Rigidbody body = GetComponent<Rigidbody>();
+
+        if (body != null)
+        {
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+        }
+
+        Unity.Netcode.Components.NetworkTransform networkTransform =
+            GetComponent<Unity.Netcode.Components.NetworkTransform>();
+
+        if (networkTransform != null)
+        {
+            networkTransform.Teleport(
+                initialPosition,
+                initialRotation,
+                transform.localScale
+            );
+        }
+        else
+        {
+            transform.SetPositionAndRotation(
+                initialPosition,
+                initialRotation
+            );
+        }
+
+        if (body != null)
+        {
+            body.position = initialPosition;
+            body.rotation = initialRotation;
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+        }
+
+        Debug.Log(
+            $"TREASURE RESET | {gameObject.name}"
+        );
+    }
+    
+    // Records the server-assigned starting position for match resets.
+    public void SetInitialTransform(
+        Vector3 position,
+        Quaternion rotation)
+    {
+        if (!IsServer)
+            return;
+
+        initialPosition = position;
+        initialRotation = rotation;
     }
 }

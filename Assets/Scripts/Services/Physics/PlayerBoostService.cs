@@ -18,7 +18,7 @@ public class PlayerBoostService : NetworkBehaviour
 
     public bool IsBoosting => isBoosting;
 
-    // Retrieves the movement service responsible for applying the boost.
+    // Retrieves the movement service responsible for applying boosts.
     private void Awake()
     {
         movementService = GetComponent<PlayerMovementService>();
@@ -37,22 +37,35 @@ public class PlayerBoostService : NetworkBehaviour
         movementService.SetBoostMultiplier(1f);
     }
 
-    // Monitors active boosts and ends them when their duration expires.
+    // Ends boosts when their duration expires or gameplay stops.
     private void Update()
     {
-        if (!IsSpawned || !IsServer || !isBoosting)
+        if (!IsSpawned || !IsServer)
             return;
 
-        if (Time.time >= boostEndTime)
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
         {
-            EndBoost();
+            if (isBoosting)
+                EndBoost();
+
+            return;
         }
+
+        if (isBoosting && Time.time >= boostEndTime)
+            EndBoost();
     }
 
-    // Activates a temporary movement boost if the cooldown has expired.
+    // Activates a boost only during an active match.
     public bool TryActivateBoost()
     {
         if (!IsServer || !IsSpawned)
+            return false;
+
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
             return false;
 
         if (isBoosting || Time.time < nextBoostTime)
@@ -68,31 +81,43 @@ public class PlayerBoostService : NetworkBehaviour
         return true;
     }
 
-    // Restores normal movement speed when an active boost finishes.
+    // Restores the player's normal movement speed.
     private void EndBoost()
     {
         isBoosting = false;
 
         if (movementService != null)
-        {
             movementService.SetBoostMultiplier(1f);
-        }
     }
 
-    // Removes the boost when the player despawns from the network.
+    // Removes active boosts when the player despawns.
     public override void OnNetworkDespawn()
     {
         if (IsServer)
-        {
             EndBoost();
-        }
     }
 
-    // Prevents invalid boost settings from being entered in the Inspector.
+    // Prevents invalid boost settings in the Inspector.
     private void OnValidate()
     {
         boostSpeedMultiplier = Mathf.Max(1f, boostSpeedMultiplier);
         boostDuration = Mathf.Max(0.05f, boostDuration);
         boostCooldown = Mathf.Max(boostDuration, boostCooldown);
+    }
+    
+    // Clears the boost and cooldown for a fresh match.
+    public void ResetBoost()
+    {
+        if (!IsServer || !IsSpawned)
+            return;
+
+        EndBoost();
+
+        boostEndTime = 0f;
+        nextBoostTime = 0f;
+
+        Debug.Log(
+            $"BOOST RESET | Player: {OwnerClientId}"
+        );
     }
 }

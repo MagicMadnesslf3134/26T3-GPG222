@@ -6,9 +6,23 @@ public class TreasureModel : NetworkBehaviour
 {
     public const ulong NoCarrier = ulong.MaxValue;
 
-    [Header("Treasure Properties")]
-    [SerializeField] private int treasureValue = 10;
-    [SerializeField] private float treasureWeight = 1f;
+    [Header("Default Treasure Properties")]
+    [SerializeField] private int defaultTreasureValue = 10;
+    [SerializeField] private float defaultTreasureWeight = 1f;
+
+    private readonly NetworkVariable<int> treasureValue =
+        new NetworkVariable<int>(
+            10,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+    private readonly NetworkVariable<float> treasureWeight =
+        new NetworkVariable<float>(
+            1f,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
 
     private readonly NetworkVariable<ulong> primaryCarrierClientId =
         new NetworkVariable<ulong>(
@@ -38,8 +52,8 @@ public class TreasureModel : NetworkBehaviour
             NetworkVariableWritePermission.Server
         );
 
-    public int Value => treasureValue;
-    public float Weight => treasureWeight;
+    public int Value => treasureValue.Value;
+    public float Weight => treasureWeight.Value;
 
     public ulong CarrierClientId => primaryCarrierClientId.Value;
     public PlayerTeam CarrierTeam => primaryCarrierTeam.Value;
@@ -60,14 +74,15 @@ public class TreasureModel : NetworkBehaviour
 
     public event Action CarryStateChanged;
 
-    // Validates the treasure's configurable value and weight.
+    // Validates the treasure's default configuration.
     private void OnValidate()
     {
-        treasureValue = Mathf.Max(0, treasureValue);
-        treasureWeight = Mathf.Max(0.1f, treasureWeight);
+        defaultTreasureValue = Mathf.Max(1, defaultTreasureValue);
+        defaultTreasureWeight = Mathf.Max(0.1f, defaultTreasureWeight);
     }
 
-    // Registers listeners for changes to either carrying connection.
+    
+    // Registers carrying listeners when the treasure spawns.
     public override void OnNetworkSpawn()
     {
         primaryCarrierClientId.OnValueChanged += OnClientIdChanged;
@@ -79,7 +94,7 @@ public class TreasureModel : NetworkBehaviour
         CarryStateChanged?.Invoke();
     }
 
-    // Removes carrying state listeners when the treasure despawns.
+    // Removes carrying listeners when the treasure despawns.
     public override void OnNetworkDespawn()
     {
         primaryCarrierClientId.OnValueChanged -= OnClientIdChanged;
@@ -89,7 +104,17 @@ public class TreasureModel : NetworkBehaviour
         secondaryCarrierTeam.OnValueChanged -= OnTeamChanged;
     }
 
-    // Checks whether a client is already connected to this treasure.
+    // Configures the treasure's value and weight using server authority.
+    public void Configure(int value, float weight)
+    {
+        if (!IsServer)
+            return;
+
+        treasureValue.Value = Mathf.Max(1, value);
+        treasureWeight.Value = Mathf.Max(0.1f, weight);
+    }
+
+    // Checks whether a client is connected to this treasure.
     public bool HasCarrier(ulong clientId)
     {
         return primaryCarrierClientId.Value == clientId ||
@@ -109,7 +134,6 @@ public class TreasureModel : NetworkBehaviour
         {
             primaryCarrierTeam.Value = team;
             primaryCarrierClientId.Value = clientId;
-
             return true;
         }
 
@@ -117,14 +141,13 @@ public class TreasureModel : NetworkBehaviour
         {
             secondaryCarrierTeam.Value = team;
             secondaryCarrierClientId.Value = clientId;
-
             return true;
         }
 
         return false;
     }
 
-    // Removes a carrier and promotes the secondary carrier when the primary leaves.
+    // Removes a carrier and promotes the secondary carrier if required.
     public bool RemoveCarrier(ulong clientId)
     {
         if (!IsServer || clientId == NoCarrier)
@@ -159,14 +182,13 @@ public class TreasureModel : NetworkBehaviour
         {
             secondaryCarrierClientId.Value = NoCarrier;
             secondaryCarrierTeam.Value = PlayerTeam.None;
-
             return true;
         }
 
         return false;
     }
 
-    // Clears both carrying connections when the treasure is reset.
+    // Clears both carrying connections when resetting treasure.
     public void ClearCarriers()
     {
         if (!IsServer)
@@ -179,13 +201,13 @@ public class TreasureModel : NetworkBehaviour
         secondaryCarrierTeam.Value = PlayerTeam.None;
     }
 
-    // Notifies visual systems when either connected player's identity changes.
+    // Notifies presentation systems when a carrier changes.
     private void OnClientIdChanged(ulong previous, ulong current)
     {
         CarryStateChanged?.Invoke();
     }
 
-    // Notifies visual systems when either connected player's team changes.
+    // Notifies presentation systems when a carrier's team changes.
     private void OnTeamChanged(PlayerTeam previous, PlayerTeam current)
     {
         CarryStateChanged?.Invoke();
