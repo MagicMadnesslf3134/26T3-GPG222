@@ -1781,7 +1781,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   ShowTopMostFoldoutHeaderGroup: 1
-  matchDuration: 20
+  matchDuration: 210
   playerSpawner: {fileID: 1519235777}
 --- !u!1 &486777132
 GameObject:
