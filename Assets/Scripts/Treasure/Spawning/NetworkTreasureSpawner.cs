@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 using Unity.Netcode;
 
@@ -12,10 +11,8 @@ public class NetworkTreasureSpawner : NetworkBehaviour
     [SerializeField] private Transform spawnCentre;
     [SerializeField] private Vector2 spawnAreaSize =
         new Vector2(5f, 5f);
-    [SerializeField] private float spawnHeight = 1f;
 
-    private readonly List<NetworkTreasure> spawnedTreasures =
-        new List<NetworkTreasure>();
+    [SerializeField] private float spawnHeight = 1f;
 
     // Spawns the initial treasure collection on the server.
     public override void OnNetworkSpawn()
@@ -30,7 +27,9 @@ public class NetworkTreasureSpawner : NetworkBehaviour
     private void SpawnInitialTreasures()
     {
         for (int i = 0; i < initialTreasureCount; i++)
+        {
             SpawnTreasure();
+        }
     }
 
     // Selects and spawns one treasure using weighted probability.
@@ -84,12 +83,10 @@ public class NetworkTreasureSpawner : NetworkBehaviour
             treasureObject.transform.rotation
         );
 
-        spawnedTreasures.Add(treasure);
-
         Debug.Log(
             $"TREASURE SPAWNED | {definition.TreasureName} | " +
-            $"Value: {definition.ScoreValue} | " +
-            $"Weight: {definition.CarryWeight}"
+            $"Value: {model.Value} | " +
+            $"Weight: {model.Weight}"
         );
     }
 

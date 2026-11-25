@@ -1,11 +1,12 @@
+using System;
 using UnityEngine;
 using Unity.Netcode;
-using UnityEngine.InputSystem;
 
 [RequireComponent(typeof(NetworkObject))]
 [RequireComponent(typeof(PlayerModel))]
 [RequireComponent(typeof(PlayerMovementService))]
 [RequireComponent(typeof(PlayerInputController))]
+[RequireComponent(typeof(PlayerController))]
 [RequireComponent(typeof(PlayerView))]
 [RequireComponent(typeof(CharacterController))]
 public class NetworkPlayer : NetworkBehaviour
@@ -18,7 +19,7 @@ public class NetworkPlayer : NetworkBehaviour
     [SerializeField] private Transform carryAnchor;
     [SerializeField] private Rigidbody carryAnchorRigidbody;
 
-    private PlayerInputController inputController;
+    private PlayerController playerController;
     private PlayerMovementService movementService;
     private PlayerBoostService boostService;
     private PlayerView playerView;
@@ -29,30 +30,31 @@ public class NetworkPlayer : NetworkBehaviour
 
     private NetworkTreasure carriedTreasure;
 
+    public event Action<bool> LocalPlayerChanged;
+    public event Action CameraResetRequested;
+
     public bool IsCarryingTreasure => carriedTreasure != null;
     public NetworkTreasure CarriedTreasure => carriedTreasure;
+
     public Transform CarryAnchorTransform => carryAnchor;
     public Rigidbody CarryAnchorRigidbody => carryAnchorRigidbody;
-    public Transform PlayerCameraTransform => playerView.PlayerCameraTransform;
 
-    // Retrieves the components responsible for player input, movement and presentation.
+    public Transform PlayerCameraTransform =>
+        playerView.PlayerCameraTransform;
+
+    // Retrieves the components responsible for networked player behaviour.
     private void Awake()
     {
-        inputController = GetComponent<PlayerInputController>();
+        playerController = GetComponent<PlayerController>();
         movementService = GetComponent<PlayerMovementService>();
         boostService = GetComponent<PlayerBoostService>();
         playerView = GetComponent<PlayerView>();
         characterController = GetComponent<CharacterController>();
-
-        inputController.enabled = false;
     }
 
-    // Configures ownership, movement authority and camera access on spawn.
+    // Configures player ownership, movement authority and event subscriptions.
     public override void OnNetworkSpawn()
     {
-        inputController.enabled = IsOwner;
-        playerView.SetLocalPlayer(IsOwner);
-
         characterController.enabled = IsServer;
 
         serverMovementInput = Vector2.zero;
@@ -60,21 +62,19 @@ public class NetworkPlayer : NetworkBehaviour
 
         if (IsOwner)
         {
+            playerController.MovementRequested += HandleMovementRequested;
+            playerController.BoostRequested += HandleBoostRequested;
+
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
         }
+
+        playerController.SetLocalControl(IsOwner);
+
+        LocalPlayerChanged?.Invoke(IsOwner);
     }
 
-    // Processes input only for the locally owned player.
-    private void Update()
-    {
-        if (!IsSpawned || !IsOwner)
-            return;
-
-        ProcessLocalInput();
-    }
-
-    // Applies server-authoritative movement only during active gameplay.
+    // Applies server-authoritative movement during active gameplay.
     private void FixedUpdate()
     {
         if (!IsSpawned || !IsServer)
@@ -97,36 +97,27 @@ public class NetworkPlayer : NetworkBehaviour
         );
     }
 
-    // Collects local movement, look and boost input during the match.
-    private void ProcessLocalInput()
+    // Sends local movement and rotation requests to the server.
+    private void HandleMovementRequested(
+        Vector2 movement,
+        float yawDelta)
     {
-        MatchManager match = MatchManager.Instance;
-
-        if (match == null || !match.IsPlaying)
+        if (!IsSpawned || !IsOwner)
             return;
-
-        Vector2 movement = inputController.MovementInput;
-        Vector2 look = inputController.ConsumeLookInput();
-
-        if (Keyboard.current == null || !Application.isFocused)
-        {
-            movement = Vector2.zero;
-            look = Vector2.zero;
-        }
-
-        playerView.RotateCamera(look.y);
 
         SubmitInputRpc(
             movement,
-            look.x * playerView.MouseSensitivity
+            yawDelta
         );
+    }
 
-        if (Application.isFocused &&
-            Keyboard.current != null &&
-            Keyboard.current.leftShiftKey.wasPressedThisFrame)
-        {
-            RequestBoostRpc();
-        }
+    // Sends a local boost request to the server.
+    private void HandleBoostRequested()
+    {
+        if (!IsSpawned || !IsOwner)
+            return;
+
+        RequestBoostRpc();
     }
 
     // Validates movement and rotation requests on the server.
@@ -136,6 +127,10 @@ public class NetworkPlayer : NetworkBehaviour
         float yawDelta,
         RpcParams rpcParams = default)
     {
+        if (!IsServer ||
+            rpcParams.Receive.SenderClientId != OwnerClientId)
+            return;
+
         MatchManager match = MatchManager.Instance;
 
         if (match == null || !match.IsPlaying)
@@ -143,9 +138,6 @@ public class NetworkPlayer : NetworkBehaviour
             serverMovementInput = Vector2.zero;
             return;
         }
-
-        if (rpcParams.Receive.SenderClientId != OwnerClientId)
-            return;
 
         if (!float.IsFinite(movement.x) ||
             !float.IsFinite(movement.y) ||
@@ -186,6 +178,7 @@ public class NetworkPlayer : NetworkBehaviour
             return;
 
         carriedTreasure = null;
+
         movementService.SetCarryingWeight(0f);
     }
 
@@ -196,22 +189,6 @@ public class NetworkPlayer : NetworkBehaviour
             return;
 
         carriedTreasure.Release(OwnerClientId);
-    }
-
-    // Releases treasure and restores cursor access when despawning.
-    public override void OnNetworkDespawn()
-    {
-        if (IsServer)
-            ReleaseCarriedTreasure();
-
-        serverMovementInput = Vector2.zero;
-        inputController.enabled = false;
-
-        if (IsOwner)
-        {
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
-        }
     }
 
     // Validates and activates a movement boost on the server.
@@ -232,8 +209,8 @@ public class NetworkPlayer : NetworkBehaviour
 
         boostService.TryActivateBoost();
     }
-    
-    // Requests a camera reset for the player who owns this network object.
+
+    // Requests a camera reset for the owner of this network object.
     public void ResetPlayerCamera()
     {
         if (!IsServer || !IsSpawned)
@@ -244,17 +221,46 @@ public class NetworkPlayer : NetworkBehaviour
         );
     }
 
-    // Resets the local camera and clears pending look input.
+    // Publishes a local camera reset event and clears pending input.
     [Rpc(SendTo.SpecifiedInParams)]
     private void ResetCameraRpc(RpcParams rpcParams = default)
     {
         if (!IsOwner)
             return;
 
-        if (playerView != null)
-            playerView.ResetCamera();
+        playerController.ResetInput();
 
-        if (inputController != null)
-            inputController.ConsumeLookInput();
+        CameraResetRequested?.Invoke();
+    }
+
+    // Releases treasure and removes event subscriptions when despawning.
+    public override void OnNetworkDespawn()
+    {
+        if (IsServer)
+            ReleaseCarriedTreasure();
+
+        playerController.MovementRequested -= HandleMovementRequested;
+        playerController.BoostRequested -= HandleBoostRequested;
+
+        playerController.SetLocalControl(false);
+
+        serverMovementInput = Vector2.zero;
+
+        LocalPlayerChanged?.Invoke(false);
+
+        if (IsOwner)
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+    }
+
+    // Prevents invalid network movement settings.
+    private void OnValidate()
+    {
+        inputTimeout = Mathf.Max(0.01f, inputTimeout);
+
+        maximumYawPerUpdate =
+            Mathf.Clamp(maximumYawPerUpdate, 0f, 180f);
     }
 }

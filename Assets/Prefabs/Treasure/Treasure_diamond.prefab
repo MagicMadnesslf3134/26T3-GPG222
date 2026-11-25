@@ -527,8 +527,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   ShowTopMostFoldoutHeaderGroup: 1
-  treasureValue: 10
-  treasureWeight: 1
+  treasureValue: 25
+  treasureWeight: 2.5
 --- !u!114 &3611767308190804153
 MonoBehaviour:
   m_ObjectHideFlags: 0

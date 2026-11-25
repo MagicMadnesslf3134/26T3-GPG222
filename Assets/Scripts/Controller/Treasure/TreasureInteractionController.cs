@@ -21,7 +21,7 @@ public class TreasureInteractionController : NetworkBehaviour
         networkPlayer = GetComponent<NetworkPlayer>();
     }
 
-    // Processes local treasure interactions only during an active match.
+    // Processes local treasure interactions during an active match.
     private void Update()
     {
         if (!IsSpawned || !IsOwner)
@@ -41,40 +41,38 @@ public class TreasureInteractionController : NetworkBehaviour
         if (!Keyboard.current.eKey.wasPressedThisFrame)
             return;
 
-        nextInteractionTime = Time.time + interactionCooldown;
+        Transform cameraTransform;
 
-        if (playerCamera == null)
+        if (playerCamera != null)
         {
-            if (networkPlayer.PlayerCameraTransform == null)
-                return;
-
-            RequestInteractionRpc(
-                networkPlayer.PlayerCameraTransform.position,
-                networkPlayer.PlayerCameraTransform.forward
-            );
-
-            return;
+            cameraTransform = playerCamera.transform;
+        }
+        else
+        {
+            cameraTransform = networkPlayer.PlayerCameraTransform;
         }
 
-        RequestInteractionRpc(
-            playerCamera.transform.position,
-            playerCamera.transform.forward
-        );
+        if (cameraTransform == null)
+            return;
+
+        nextInteractionTime = Time.time + interactionCooldown;
+
+        RequestInteractionRpc(cameraTransform.forward);
     }
 
-    // Validates treasure interaction requests on the authoritative server.
+    // Validates and processes treasure interactions on the server.
     [Rpc(SendTo.Server)]
     private void RequestInteractionRpc(
-        Vector3 rayOrigin,
         Vector3 rayDirection,
         RpcParams rpcParams = default)
     {
+        if (!IsServer ||
+            rpcParams.Receive.SenderClientId != OwnerClientId)
+            return;
+
         MatchManager match = MatchManager.Instance;
 
         if (match == null || !match.IsPlaying)
-            return;
-
-        if (rpcParams.Receive.SenderClientId != OwnerClientId)
             return;
 
         if (Time.time < nextServerInteractionTime)
@@ -89,10 +87,7 @@ public class TreasureInteractionController : NetworkBehaviour
             return;
         }
 
-        if (!float.IsFinite(rayOrigin.x) ||
-            !float.IsFinite(rayOrigin.y) ||
-            !float.IsFinite(rayOrigin.z) ||
-            !float.IsFinite(rayDirection.x) ||
+        if (!float.IsFinite(rayDirection.x) ||
             !float.IsFinite(rayDirection.y) ||
             !float.IsFinite(rayDirection.z))
             return;
@@ -101,17 +96,14 @@ public class TreasureInteractionController : NetworkBehaviour
             rayDirection.sqrMagnitude > 1.1f)
             return;
 
-        if (networkPlayer.CarryAnchorTransform == null ||
-            networkPlayer.PlayerCameraTransform == null)
+        Transform cameraTransform =
+            networkPlayer.PlayerCameraTransform;
+
+        if (cameraTransform == null)
             return;
 
         Vector3 serverEyePosition =
-            networkPlayer.PlayerCameraTransform.position;
-
-        if (Vector3.Distance(
-            rayOrigin,
-            serverEyePosition) > 1.5f)
-            return;
+            cameraTransform.position;
 
         if (!Physics.Raycast(
             serverEyePosition,
@@ -129,5 +121,15 @@ public class TreasureInteractionController : NetworkBehaviour
             return;
 
         treasure.TryGrab(networkPlayer);
+    }
+
+    // Prevents invalid interaction settings in the Inspector.
+    private void OnValidate()
+    {
+        interactionDistance =
+            Mathf.Max(0.1f, interactionDistance);
+
+        interactionCooldown =
+            Mathf.Max(0f, interactionCooldown);
     }
 }

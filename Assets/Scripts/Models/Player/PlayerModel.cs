@@ -6,27 +6,39 @@ public class PlayerModel : MonoBehaviour
     [SerializeField] private float baseMoveSpeed = 5f;
     [SerializeField] private float gravity = -20f;
 
-    [Header("Player State")]
-    [SerializeField] private float carriedWeight = 0f;
-    [SerializeField] private float weightPenalty = 0.15f;
-    [SerializeField] private float minimumSpeed = 1.5f;
+    [Header("Carrying Movement")]
+    [SerializeField] private float speedReductionPerWeight = 0.05f;
+    [SerializeField] private float minimumSpeedMultiplier = 0.35f;
 
+    private float carriedWeight;
+
+    public float BaseMoveSpeed => baseMoveSpeed;
     public float Gravity => gravity;
+
+    public float SpeedReductionPerWeight =>
+        speedReductionPerWeight;
+
+    public float MinimumSpeedMultiplier =>
+        minimumSpeedMultiplier;
+
     public float CarriedWeight => carriedWeight;
 
-    public float CurrentMoveSpeed =>
-        Mathf.Max(
-            minimumSpeed,
-            baseMoveSpeed / (1f + carriedWeight * weightPenalty)
-        );
-
+    // Records the weight of the player's currently carried treasure.
     public void SetCarriedWeight(float weight)
     {
         carriedWeight = Mathf.Max(0f, weight);
     }
 
-    public void ResetCarriedWeight()
+    // Prevents invalid movement settings in the Inspector.
+    private void OnValidate()
     {
-        carriedWeight = 0f;
+        baseMoveSpeed = Mathf.Max(0f, baseMoveSpeed);
+        gravity = Mathf.Min(0f, gravity);
+
+        speedReductionPerWeight =
+            Mathf.Max(0f, speedReductionPerWeight);
+
+        minimumSpeedMultiplier =
+            Mathf.Clamp01(minimumSpeedMultiplier);
     }
 }

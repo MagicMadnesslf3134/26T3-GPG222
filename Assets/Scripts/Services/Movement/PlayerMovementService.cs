@@ -4,15 +4,10 @@ using UnityEngine;
 [RequireComponent(typeof(PlayerModel))]
 public class PlayerMovementService : MonoBehaviour
 {
-    [Header("Carrying Movement")]
-    [SerializeField] private float speedReductionPerWeight = 0.05f;
-    [SerializeField] private float minimumSpeedMultiplier = 0.35f;
-
     private CharacterController characterController;
     private PlayerModel playerModel;
 
     private float verticalVelocity;
-    private float currentCarryingWeight;
     private float currentBoostMultiplier = 1f;
 
     // Retrieves the components required for player movement.
@@ -22,22 +17,24 @@ public class PlayerMovementService : MonoBehaviour
         playerModel = GetComponent<PlayerModel>();
     }
 
-    // Moves the player while accounting for gravity, treasure weight and movement boosts.
+    // Moves the player while accounting for gravity, treasure weight and boosts.
     public void Move(Vector2 input, float deltaTime)
     {
-        Vector2 movementInput = Vector2.ClampMagnitude(input, 1f);
+        Vector2 movementInput =
+            Vector2.ClampMagnitude(input, 1f);
 
         Vector3 direction =
             transform.right * movementInput.x +
             transform.forward * movementInput.y;
 
         float carryingMultiplier = Mathf.Max(
-            minimumSpeedMultiplier,
-            1f - currentCarryingWeight * speedReductionPerWeight
+            playerModel.MinimumSpeedMultiplier,
+            1f - playerModel.CarriedWeight *
+            playerModel.SpeedReductionPerWeight
         );
 
         float adjustedMoveSpeed =
-            playerModel.CurrentMoveSpeed *
+            playerModel.BaseMoveSpeed *
             carryingMultiplier *
             currentBoostMultiplier;
 
@@ -54,10 +51,10 @@ public class PlayerMovementService : MonoBehaviour
         characterController.Move(velocity * deltaTime);
     }
 
-    // Updates the carried treasure's weight to adjust player movement speed.
+    // Updates the player's carried weight through the player model.
     public void SetCarryingWeight(float weight)
     {
-        currentCarryingWeight = Mathf.Max(0f, weight);
+        playerModel.SetCarriedWeight(weight);
     }
 
     // Applies or removes the temporary movement speed multiplier.
