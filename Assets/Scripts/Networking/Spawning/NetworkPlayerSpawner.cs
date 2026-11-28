@@ -20,24 +20,28 @@ public class NetworkPlayerSpawner : MonoBehaviour
         PlayerTeam.Yellow
     };
 
+    private NetworkManager networkManager;
+
     public int ReadyPlayerCount => assignedSlots.Count;
 
-    // Registers callbacks for connected and disconnected players.
+    // Registers connection and disconnection callbacks.
     private void Start()
     {
-        if (NetworkManager.Singleton == null)
+        networkManager = NetworkManager.Singleton;
+
+        if (networkManager == null)
             return;
 
-        NetworkManager.Singleton.OnClientConnectedCallback
+        networkManager.OnClientConnectedCallback
             += HandleClientConnected;
 
-        NetworkManager.Singleton.OnClientDisconnectCallback
+        networkManager.OnClientDisconnectCallback
             += HandleClientDisconnected;
 
-        if (NetworkManager.Singleton.IsServer)
+        if (networkManager.IsServer)
         {
             foreach (ulong clientId in
-                NetworkManager.Singleton.ConnectedClientsIds)
+                networkManager.ConnectedClientsIds)
             {
                 HandleClientConnected(clientId);
             }
@@ -47,35 +51,46 @@ public class NetworkPlayerSpawner : MonoBehaviour
     // Removes network connection event listeners.
     private void OnDestroy()
     {
-        if (NetworkManager.Singleton == null)
+        if (networkManager == null)
             return;
 
-        NetworkManager.Singleton.OnClientConnectedCallback
+        networkManager.OnClientConnectedCallback
             -= HandleClientConnected;
 
-        NetworkManager.Singleton.OnClientDisconnectCallback
+        networkManager.OnClientDisconnectCallback
             -= HandleClientDisconnected;
     }
 
-    // Assigns a player to an available team and spawn point.
+    // Assigns connecting players to available lobby slots.
     private void HandleClientConnected(ulong clientId)
     {
-        if (!NetworkManager.Singleton.IsServer)
+        if (!networkManager.IsServer)
             return;
 
         if (assignedSlots.ContainsKey(clientId))
             return;
 
+        MatchManager match = MatchManager.Instance;
+
+        if (match != null && match.IsSpawned)
+        {
+            if (match.CurrentState != MatchState.Waiting ||
+                assignedSlots.Count >= match.RequiredPlayers)
+            {
+                RejectClient(clientId);
+                return;
+            }
+        }
+
         int slot = FindAvailableSlot();
 
         if (slot == -1)
         {
-            Debug.LogWarning("All player slots are occupied.");
-            NetworkManager.Singleton.DisconnectClient(clientId);
+            RejectClient(clientId);
             return;
         }
 
-        if (!NetworkManager.Singleton.ConnectedClients
+        if (!networkManager.ConnectedClients
             .TryGetValue(clientId, out var client))
             return;
 
@@ -88,6 +103,8 @@ public class NetworkPlayerSpawner : MonoBehaviour
             Debug.LogError(
                 $"Spawn point for Player {slot + 1} is missing."
             );
+
+            RejectClient(clientId);
             return;
         }
 
@@ -99,6 +116,7 @@ public class NetworkPlayerSpawner : MonoBehaviour
         if (identity == null)
         {
             Debug.LogError("PlayerIdentityModel is missing.");
+            RejectClient(clientId);
             return;
         }
 
@@ -109,20 +127,143 @@ public class NetworkPlayerSpawner : MonoBehaviour
             teams[slot]
         );
 
-        Transform spawnPoint = spawnPoints[slot];
+        TeleportPlayer(player, spawnPoints[slot]);
 
         Debug.Log(
-            $"Player {slot + 1} spawn target: " +
-            $"{spawnPoint.name}, Position: {spawnPoint.position}"
+            $"PLAYER CONNECTED | Client: {clientId} | " +
+            $"Team: {teams[slot]}"
+        );
+    }
+
+    // Disconnects clients who cannot join the current lobby.
+    private void RejectClient(ulong clientId)
+    {
+        Debug.LogWarning(
+            $"CONNECTION REJECTED | Client: {clientId}"
         );
 
+        if (clientId != NetworkManager.ServerClientId)
+        {
+            networkManager.DisconnectClient(clientId);
+        }
+    }
+
+    // Finds the first unoccupied player slot.
+    private int FindAvailableSlot()
+    {
+        for (int i = 0; i < teams.Length; i++)
+        {
+            if (!assignedSlots.ContainsValue(i))
+                return i;
+        }
+
+        return -1;
+    }
+
+    // Releases treasure connections and removes disconnected player slots.
+    private void HandleClientDisconnected(ulong clientId)
+    {
+        if (networkManager == null)
+            return;
+
+        if (clientId == networkManager.LocalClientId)
+        {
+            assignedSlots.Clear();
+            return;
+        }
+
+        if (!networkManager.IsServer)
+            return;
+
+        if (!assignedSlots.Remove(clientId))
+            return;
+
+        NetworkTreasure[] treasures =
+            FindObjectsByType<NetworkTreasure>(
+                FindObjectsSortMode.None
+            );
+
+        foreach (NetworkTreasure treasure in treasures)
+        {
+            if (treasure != null && treasure.IsSpawned)
+            {
+                treasure.Release(clientId);
+            }
+        }
+
+        Debug.Log(
+            $"PLAYER DISCONNECTED | Client: {clientId} | " +
+            $"Remaining players: {ReadyPlayerCount}"
+        );
+    }
+
+    // Determines whether the specified team has a connected player.
+    public bool IsTeamActive(PlayerTeam team)
+    {
+        for (int i = 0; i < teams.Length; i++)
+        {
+            if (teams[i] == team)
+                return assignedSlots.ContainsValue(i);
+        }
+
+        return false;
+    }
+
+    // Returns connected players to their original spawn points.
+    public void ResetPlayerPositions()
+    {
+        if (networkManager == null ||
+            !networkManager.IsServer)
+            return;
+
+        foreach (var assignment in assignedSlots)
+        {
+            ulong clientId = assignment.Key;
+            int slot = assignment.Value;
+
+            if (slot >= spawnPoints.Length ||
+                spawnPoints[slot] == null)
+                continue;
+
+            if (!networkManager.ConnectedClients
+                .TryGetValue(clientId, out var client))
+                continue;
+
+            if (client.PlayerObject == null)
+                continue;
+
+            NetworkObject player = client.PlayerObject;
+
+            NetworkPlayer networkPlayer =
+                player.GetComponent<NetworkPlayer>();
+
+            if (networkPlayer != null)
+                networkPlayer.ReleaseCarriedTreasure();
+
+            TeleportPlayer(player, spawnPoints[slot]);
+
+            if (networkPlayer != null)
+                networkPlayer.ResetPlayerCamera();
+
+            Debug.Log(
+                $"PLAYER RESET | Client: {clientId} | " +
+                $"Team: {teams[slot]}"
+            );
+        }
+    }
+
+    // Teleports a player while temporarily disabling collision movement.
+    private void TeleportPlayer(
+        NetworkObject player,
+        Transform spawnPoint)
+    {
         CharacterController characterController =
             player.GetComponent<CharacterController>();
 
         NetworkTransform networkTransform =
             player.GetComponent<NetworkTransform>();
 
-        bool controllerWasEnabled =
+        bool wasEnabled =
             characterController != null &&
             characterController.enabled;
 
@@ -146,117 +287,6 @@ public class NetworkPlayerSpawner : MonoBehaviour
         }
 
         if (characterController != null)
-            characterController.enabled = controllerWasEnabled;
-
-        Debug.Log(
-            $"Player {slot + 1} position after teleport: " +
-            $"{player.transform.position}"
-        );
-
-        Debug.Log(
-            $"Client {clientId}: Player {slot + 1}, " +
-            $"Team {teams[slot]}"
-        );
-    }
-
-    // Finds the first unoccupied player slot.
-    private int FindAvailableSlot()
-    {
-        for (int i = 0; i < teams.Length; i++)
-        {
-            if (!assignedSlots.ContainsValue(i))
-                return i;
-        }
-
-        return -1;
-    }
-
-    // Releases a player's assigned slot after disconnection.
-    private void HandleClientDisconnected(ulong clientId)
-    {
-        if (!NetworkManager.Singleton.IsServer)
-            return;
-
-        if (assignedSlots.Remove(clientId))
-        {
-            Debug.Log(
-                $"Client {clientId} disconnected. " +
-                "Their player slot is now available."
-            );
-        }
-    }
-    
-    // Returns every connected player to their assigned spawn point.
-    public void ResetPlayerPositions()
-    {
-        if (NetworkManager.Singleton == null ||
-            !NetworkManager.Singleton.IsServer)
-            return;
-
-        foreach (var assignment in assignedSlots)
-        {
-            ulong clientId = assignment.Key;
-            int slot = assignment.Value;
-
-            if (slot >= spawnPoints.Length ||
-                spawnPoints[slot] == null)
-                continue;
-
-            if (!NetworkManager.Singleton.ConnectedClients
-                .TryGetValue(clientId, out var client))
-                continue;
-
-            if (client.PlayerObject == null)
-                continue;
-
-            NetworkObject player = client.PlayerObject;
-            Transform spawnPoint = spawnPoints[slot];
-
-            NetworkPlayer networkPlayer =
-                player.GetComponent<NetworkPlayer>();
-
-            if (networkPlayer != null)
-                networkPlayer.ReleaseCarriedTreasure();
-
-            CharacterController characterController =
-                player.GetComponent<CharacterController>();
-
-            NetworkTransform networkTransform =
-                player.GetComponent<NetworkTransform>();
-
-            bool wasEnabled =
-                characterController != null &&
-                characterController.enabled;
-
-            if (characterController != null)
-                characterController.enabled = false;
-
-            if (networkTransform != null)
-            {
-                networkTransform.Teleport(
-                    spawnPoint.position,
-                    spawnPoint.rotation,
-                    player.transform.localScale
-                );
-            }
-            else
-            {
-                player.transform.SetPositionAndRotation(
-                    spawnPoint.position,
-                    spawnPoint.rotation
-                );
-            }
-
-            if (characterController != null)
-                characterController.enabled = wasEnabled;
-            
-            if (networkPlayer != null)
-                networkPlayer.ResetPlayerCamera();
-
-            Debug.Log(
-                $"PLAYER RESET | Client: {clientId} | " +
-                $"Team: {teams[slot]}"
-            );
-        }
+            characterController.enabled = wasEnabled;
     }
 }

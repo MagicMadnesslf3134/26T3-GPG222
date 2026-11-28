@@ -7,42 +7,46 @@ public class NestLandingSurface : MonoBehaviour
     [Header("Nest References")]
     [SerializeField] private NestModel nestModel;
 
-    // Retrieves the team identity of the nest containing this surface.
+    // Retrieves the associated nest model.
     private void Awake()
     {
         if (nestModel == null)
             nestModel = GetComponentInParent<NestModel>();
     }
 
-    // Completes a deposit when the treasure contacts its intended nest floor.
+    // Completes eligible treasure deposits during active gameplay.
     private void OnCollisionStay(Collision collision)
     {
-        if (NetworkManager.Singleton == null ||
-            !NetworkManager.Singleton.IsServer ||
+        NetworkManager networkManager =
+            NetworkManager.Singleton;
+
+        MatchManager match = MatchManager.Instance;
+
+        if (networkManager == null ||
+            !networkManager.IsServer ||
+            match == null ||
+            !match.IsPlaying ||
             nestModel == null)
             return;
 
         NetworkTreasure treasure =
-            collision.collider.GetComponentInParent<NetworkTreasure>();
+            collision.collider
+                .GetComponentInParent<NetworkTreasure>();
 
         if (treasure == null || !treasure.IsSpawned)
             return;
 
         TreasureOwnershipModel ownership =
-        treasure.GetComponent<TreasureOwnershipModel>();
+            treasure.GetComponent<TreasureOwnershipModel>();
 
         if (ownership == null)
-            {
-                Debug.LogWarning("TreasureOwnershipModel is missing.");
-                return;
-            }
+        {
+            Debug.LogWarning(
+                "TreasureOwnershipModel is missing."
+            );
 
-        Debug.Log(
-        $"Landing check | Nest: {nestModel.Team} | " +
-        $"Securing: {ownership.IsSecuring} | " +
-        $"Pending team: {ownership.PendingDepositTeam} | " +
-        $"Current owner: {ownership.OwningTeam}"
-        );
+            return;
+        }
 
         if (!ownership.IsSecuring ||
             ownership.PendingDepositTeam != nestModel.Team)
@@ -70,8 +74,9 @@ public class NestLandingSurface : MonoBehaviour
         ownership.CompleteDeposit();
 
         Debug.Log(
-            $"{nestModel.Team} secured treasure worth " +
-            $"{ownership.ScoreValue} points."
+            $"TREASURE DEPOSIT COMPLETED | " +
+            $"Team: {nestModel.Team} | " +
+            $"Value: {ownership.ScoreValue}"
         );
     }
 }

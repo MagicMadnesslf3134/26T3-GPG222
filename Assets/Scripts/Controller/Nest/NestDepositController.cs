@@ -9,35 +9,46 @@ public class NestDepositController : MonoBehaviour
 
     private BoxCollider depositZone;
 
-    // Retrieves the nest identity and its deposit trigger.
+    // Retrieves and validates the nest's deposit trigger.
     private void Awake()
     {
+        depositZone = GetComponent<BoxCollider>();
+
         if (nestModel == null)
             nestModel = GetComponentInParent<NestModel>();
 
-        depositZone = GetComponent<BoxCollider>();
-
         if (!depositZone.isTrigger)
-            Debug.LogError($"{name}: DepositZone must be a trigger.");
+        {
+            Debug.LogWarning(
+                "Nest deposit collider must be a trigger."
+            );
+        }
     }
 
-    // Detects players and treasure entering the deposit zone.
+    // Processes objects entering the deposit zone.
     private void OnTriggerEnter(Collider other)
     {
         ProcessTriggerObject(other);
     }
 
-    // Continues checking objects while they remain inside the deposit zone.
+    // Processes objects remaining inside the deposit zone.
     private void OnTriggerStay(Collider other)
     {
         ProcessTriggerObject(other);
     }
 
-    // Routes trigger interactions to the appropriate deposit logic.
+    // Validates gameplay state before processing a deposit.
     private void ProcessTriggerObject(Collider other)
     {
-        if (NetworkManager.Singleton == null ||
-            !NetworkManager.Singleton.IsServer ||
+        NetworkManager networkManager =
+            NetworkManager.Singleton;
+
+        MatchManager match = MatchManager.Instance;
+
+        if (networkManager == null ||
+            !networkManager.IsServer ||
+            match == null ||
+            !match.IsPlaying ||
             nestModel == null ||
             nestModel.Team == PlayerTeam.None)
             return;
@@ -58,19 +69,22 @@ public class NestDepositController : MonoBehaviour
             ProcessTreasure(treasure);
     }
 
-    // Disconnects opponents when a player enters their own nest.
+    // Breaks opposing connections when a carrier enters their own nest.
     private void ProcessCarrier(NetworkPlayer player)
     {
-        if (!player.IsSpawned || !player.IsCarryingTreasure)
+        if (!player.IsSpawned ||
+            !player.IsCarryingTreasure)
             return;
 
         PlayerIdentityModel identity =
             player.GetComponent<PlayerIdentityModel>();
 
-        if (identity == null || identity.Team != nestModel.Team)
+        if (identity == null ||
+            identity.Team != nestModel.Team)
             return;
 
-        NetworkTreasure treasure = player.CarriedTreasure;
+        NetworkTreasure treasure =
+            player.CarriedTreasure;
 
         if (treasure == null || !treasure.IsSpawned)
             return;
@@ -80,33 +94,31 @@ public class NestDepositController : MonoBehaviour
 
         treasure.ReleaseOpposingCarriers(nestModel.Team);
 
-        // The player may enter before the treasure collider receives
-        // its own trigger callback.
         if (IsTreasureInsideZone(treasure))
             ProcessTreasure(treasure);
     }
 
-    // Begins a deposit when a valid carried treasure enters its team's nest.
+    // Releases eligible treasures inside their team's deposit zone.
     private void ProcessTreasure(NetworkTreasure treasure)
     {
-        if (!treasure.IsSpawned || !IsTreasureInsideZone(treasure))
+        if (!treasure.IsSpawned ||
+            !IsTreasureInsideZone(treasure))
             return;
 
         TreasureModel model = treasure.Model;
 
-        if (model == null || !model.IsCarried || model.IsContested)
+        if (!model.IsCarried || model.IsContested)
             return;
 
-        if (model.PrimaryCarrierTeam != nestModel.Team)
+        if (model.CarrierTeam != nestModel.Team)
             return;
 
-        TreasureOwnershipModel ownership = treasure.Ownership;
-
-        if (ownership == null || !ownership.BeginDeposit(nestModel.Team))
+        if (!treasure.Ownership.BeginDeposit(nestModel.Team))
             return;
 
         Debug.Log(
-            $"DEPOSIT STARTED | Nest: {nestModel.Team} | " +
+            $"TREASURE DEPOSIT STARTED | " +
+            $"Team: {nestModel.Team} | " +
             $"Treasure: {treasure.name}"
         );
 
@@ -121,20 +133,17 @@ public class NestDepositController : MonoBehaviour
         }
     }
 
-    // Checks whether the treasure's collider overlaps the nest deposit volume.
+    // Determines whether the treasure overlaps the deposit zone.
     private bool IsTreasureInsideZone(NetworkTreasure treasure)
     {
-        if (treasure == null || depositZone == null)
+        Collider treasureCollider =
+            treasure.GetComponent<Collider>();
+
+        if (treasureCollider == null || depositZone == null)
             return false;
 
-        Collider treasureCollider = treasure.GetComponent<Collider>();
-
-        if (treasureCollider == null)
-            return false;
-
-        Bounds zoneBounds = depositZone.bounds;
-        Bounds treasureBounds = treasureCollider.bounds;
-
-        return zoneBounds.Intersects(treasureBounds);
+        return depositZone.bounds.Intersects(
+            treasureCollider.bounds
+        );
     }
 }

@@ -1,4 +1,6 @@
+using System.Collections;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using TMPro;
@@ -14,12 +16,40 @@ public class NetworkConnectionController : MonoBehaviour
     [SerializeField] private string serverAddress = "127.0.0.1";
     [SerializeField] private ushort serverPort = 7777;
 
-    // Starts a host with the selected number of players.
+    private NetworkManager networkManager;
+    private bool sessionStarted;
+    private bool isReturningToMenu;
+
+    // Registers network shutdown and disconnection listeners.
+    private void Start()
+    {
+        networkManager = NetworkManager.Singleton;
+
+        if (networkManager == null)
+        {
+            Debug.LogError("NetworkManager is missing.");
+            return;
+        }
+
+        networkManager.OnClientDisconnectCallback
+            += HandleClientDisconnected;
+
+        networkManager.OnClientStopped
+            += HandleClientStopped;
+
+        networkManager.OnServerStopped
+            += HandleServerStopped;
+
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    // Starts a host using the selected player count.
     public void StartHost()
     {
-        NetworkManager manager = NetworkManager.Singleton;
-
-        if (manager == null || manager.IsListening)
+        if (networkManager == null ||
+            networkManager.IsListening ||
+            isReturningToMenu)
             return;
 
         int selectedPlayers = 2;
@@ -28,7 +58,7 @@ public class NetworkConnectionController : MonoBehaviour
             selectedPlayers = playerCountDropdown.value + 2;
 
         UnityTransport transport =
-            manager.GetComponent<UnityTransport>();
+            networkManager.GetComponent<UnityTransport>();
 
         if (transport == null)
         {
@@ -42,36 +72,43 @@ public class NetworkConnectionController : MonoBehaviour
             "0.0.0.0"
         );
 
-        if (manager.StartHost())
+        sessionStarted = true;
+
+        if (!networkManager.StartHost())
         {
-            MatchManager match = MatchManager.Instance;
-
-            if (match != null && match.IsSpawned)
-                match.ConfigureRequiredPlayers(selectedPlayers);
-            else
-                Debug.LogError(
-                    "MatchManager is missing or not network-spawned."
-                );
-
-            ShowWaitingPanel();
-
-            Debug.Log(
-                $"Host started successfully. " +
-                $"Waiting for {selectedPlayers} players."
-            );
+            sessionStarted = false;
+            Debug.LogError("Failed to start host.");
+            return;
         }
+
+        MatchManager match = MatchManager.Instance;
+
+        if (match != null && match.IsSpawned)
+        {
+            match.ConfigureRequiredPlayers(selectedPlayers);
+        }
+        else
+        {
+            Debug.LogError("MatchManager is not available.");
+        }
+
+        ShowWaitingPanel();
+
+        Debug.Log(
+            $"HOST STARTED | Required players: {selectedPlayers}"
+        );
     }
 
-    // Connects a client to the host's existing lobby.
+    // Connects a client to the configured host address.
     public void StartClient()
     {
-        NetworkManager manager = NetworkManager.Singleton;
-
-        if (manager == null || manager.IsListening)
+        if (networkManager == null ||
+            networkManager.IsListening ||
+            isReturningToMenu)
             return;
 
         UnityTransport transport =
-            manager.GetComponent<UnityTransport>();
+            networkManager.GetComponent<UnityTransport>();
 
         if (transport == null)
         {
@@ -84,14 +121,21 @@ public class NetworkConnectionController : MonoBehaviour
             serverPort
         );
 
-        if (manager.StartClient())
+        sessionStarted = true;
+
+        if (!networkManager.StartClient())
         {
-            ShowWaitingPanel();
-            Debug.Log("Client connection initiated.");
+            sessionStarted = false;
+            Debug.LogError("Failed to start client.");
+            return;
         }
+
+        ShowWaitingPanel();
+
+        Debug.Log("CLIENT CONNECTION STARTED");
     }
 
-    // Hides the connection menu and displays the waiting screen.
+    // Displays the waiting interface during connection.
     private void ShowWaitingPanel()
     {
         if (networkPanel != null)
@@ -99,5 +143,119 @@ public class NetworkConnectionController : MonoBehaviour
 
         if (waitingPanel != null)
             waitingPanel.SetActive(true);
+    }
+
+    // Detects when the local player loses their connection.
+    private void HandleClientDisconnected(ulong clientId)
+    {
+        if (networkManager == null ||
+            !sessionStarted ||
+            isReturningToMenu)
+            return;
+
+        if (networkManager.IsHost &&
+            clientId != networkManager.LocalClientId)
+            return;
+
+        if (clientId == networkManager.LocalClientId ||
+            clientId == NetworkManager.ServerClientId)
+        {
+            Debug.LogWarning("LOCAL PLAYER DISCONNECTED");
+
+            LeaveSession();
+        }
+    }
+
+    // Recovers the menu when the local client stops.
+    private void HandleClientStopped(bool wasHost)
+    {
+        if (sessionStarted && !isReturningToMenu)
+            LeaveSession();
+    }
+
+    // Recovers the menu when the local server stops.
+    private void HandleServerStopped(bool wasHost)
+    {
+        if (sessionStarted && !isReturningToMenu)
+            LeaveSession();
+    }
+
+    // Begins leaving the current multiplayer session.
+    public void LeaveSession()
+    {
+        if (isReturningToMenu)
+            return;
+
+        isReturningToMenu = true;
+
+        StartCoroutine(ReturnToMenu());
+    }
+
+    // Waits for network shutdown before reloading the scene.
+    private IEnumerator ReturnToMenu()
+    {
+        yield return null;
+
+        if (networkManager != null)
+        {
+            if (networkManager.IsListening &&
+                !networkManager.ShutdownInProgress)
+            {
+                networkManager.Shutdown();
+            }
+
+            while (networkManager != null &&
+                   (networkManager.IsListening ||
+                    networkManager.ShutdownInProgress))
+            {
+                yield return null;
+            }
+        }
+
+        sessionStarted = false;
+
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+
+        int sceneIndex =
+            SceneManager.GetActiveScene().buildIndex;
+
+        if (networkManager != null)
+        {
+            UnsubscribeNetworkCallbacks();
+
+            Destroy(networkManager.gameObject);
+
+            yield return null;
+        }
+
+        Debug.Log("RETURNING TO CONNECTION MENU");
+
+        SceneManager.LoadScene(
+            sceneIndex,
+            LoadSceneMode.Single
+        );
+    }
+
+    // Removes registered network event listeners.
+    private void UnsubscribeNetworkCallbacks()
+    {
+        if (networkManager == null)
+            return;
+
+        networkManager.OnClientDisconnectCallback
+            -= HandleClientDisconnected;
+
+        networkManager.OnClientStopped
+            -= HandleClientStopped;
+
+        networkManager.OnServerStopped
+            -= HandleServerStopped;
+    }
+
+    // Cleans up network listeners when the controller is destroyed.
+    private void OnDestroy()
+    {
+        UnsubscribeNetworkCallbacks();
     }
 }

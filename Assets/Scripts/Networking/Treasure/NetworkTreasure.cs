@@ -17,20 +17,20 @@ public class NetworkTreasure : NetworkBehaviour
     private readonly Dictionary<ulong, NetworkPlayer> carriers =
         new Dictionary<ulong, NetworkPlayer>();
 
-    private readonly Dictionary<ulong, float> connectionStartTimes =
-        new Dictionary<ulong, float>();
+    private readonly Dictionary<ulong, double> connectionStartTimes =
+        new Dictionary<ulong, double>();
 
     private TreasureModel treasureModel;
     private TreasurePhysicsService physicsService;
     private TreasureOwnershipModel ownershipModel;
 
-    public TreasureModel Model => treasureModel;
-    public TreasureOwnershipModel Ownership => ownershipModel;
-
     private Vector3 initialPosition;
     private Quaternion initialRotation;
 
-    // Retrieves the components responsible for carrying, physics and ownership.
+    public TreasureModel Model => treasureModel;
+    public TreasureOwnershipModel Ownership => ownershipModel;
+
+    // Retrieves the treasure's associated components.
     private void Awake()
     {
         treasureModel = GetComponent<TreasureModel>();
@@ -38,20 +38,53 @@ public class NetworkTreasure : NetworkBehaviour
         ownershipModel = GetComponent<TreasureOwnershipModel>();
     }
 
-    // Checks connection distances on the authoritative server.
+    // Records the treasure's initial server-side transform.
+    public override void OnNetworkSpawn()
+    {
+        if (!IsServer)
+            return;
+
+        initialPosition = transform.position;
+        initialRotation = transform.rotation;
+    }
+
+    // Controls physics suspension and carrier distance validation.
     private void FixedUpdate()
     {
-        if (!IsSpawned || !IsServer || carriers.Count == 0)
+        if (!IsSpawned || !IsServer)
+            return;
+
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsSpawned)
+            return;
+
+        if (match.IsPaused)
+        {
+            physicsService.PausePhysics();
+            return;
+        }
+
+        physicsService.ResumePhysics(match.IsPlaying);
+
+        if (!match.IsPlaying || carriers.Count == 0)
             return;
 
         CheckBreakingDistances();
     }
 
-    // Attempts to connect a player to an available carrying slot.
+    // Attempts to establish a new treasure carrier connection.
     public bool TryGrab(NetworkPlayer player)
     {
-        if (!IsServer || !IsSpawned || player == null ||
-            !player.IsSpawned || player.IsCarryingTreasure)
+        MatchManager match = MatchManager.Instance;
+
+        if (!IsServer ||
+            !IsSpawned ||
+            match == null ||
+            !match.IsPlaying ||
+            player == null ||
+            !player.IsSpawned ||
+            player.IsCarryingTreasure)
             return false;
 
         if (carriers.Count >= MaximumCarriers)
@@ -76,8 +109,7 @@ public class NetworkTreasure : NetworkBehaviour
         if (!ownershipModel.CanBeGrabbedBy(team))
         {
             Debug.Log(
-                $"PICKUP BLOCKED | " +
-                $"Team: {team} | " +
+                $"PICKUP BLOCKED | Team: {team} | " +
                 $"Securing: {ownershipModel.IsSecuring} | " +
                 $"Protected: {ownershipModel.IsProtected} | " +
                 $"Time remaining: " +
@@ -108,20 +140,24 @@ public class NetworkTreasure : NetworkBehaviour
         }
 
         carriers.Add(clientId, player);
-        connectionStartTimes[clientId] = Time.time;
+
+        connectionStartTimes[clientId] =
+            match.GameplayTime;
 
         player.SetCarriedTreasure(this);
 
         return true;
     }
 
-    // Releases one player's carrying connection without affecting other carriers.
+    // Releases the specified player's treasure connection.
     public void Release(ulong clientId)
     {
         if (!IsServer)
             return;
 
-        if (!carriers.TryGetValue(clientId, out NetworkPlayer player))
+        if (!carriers.TryGetValue(
+            clientId,
+            out NetworkPlayer player))
             return;
 
         carriers.Remove(clientId);
@@ -134,7 +170,7 @@ public class NetworkTreasure : NetworkBehaviour
             player.ClearCarriedTreasure(this);
     }
 
-    // Releases every player currently connected to the treasure.
+    // Releases every active treasure carrier.
     public void Release()
     {
         if (!IsServer)
@@ -144,10 +180,12 @@ public class NetworkTreasure : NetworkBehaviour
             new List<ulong>(carriers.Keys);
 
         foreach (ulong clientId in clientIds)
+        {
             Release(clientId);
+        }
     }
 
-    // Disconnects opponents while preserving carriers belonging to the defending team.
+    // Releases carriers who do not belong to the defending team.
     public void ReleaseOpposingCarriers(PlayerTeam defendingTeam)
     {
         if (!IsServer || defendingTeam == PlayerTeam.None)
@@ -155,7 +193,8 @@ public class NetworkTreasure : NetworkBehaviour
 
         List<ulong> opposingClients = new List<ulong>();
 
-        foreach (KeyValuePair<ulong, NetworkPlayer> entry in carriers)
+        foreach (KeyValuePair<ulong, NetworkPlayer> entry
+            in carriers)
         {
             NetworkPlayer player = entry.Value;
 
@@ -168,25 +207,38 @@ public class NetworkTreasure : NetworkBehaviour
             PlayerIdentityModel identity =
                 player.GetComponent<PlayerIdentityModel>();
 
-            if (identity == null || identity.Team != defendingTeam)
+            if (identity == null ||
+                identity.Team != defendingTeam)
+            {
                 opposingClients.Add(entry.Key);
+            }
         }
 
         foreach (ulong clientId in opposingClients)
+        {
             Release(clientId);
+        }
     }
 
-    // Disconnects carriers whose anchors exceed the permitted distance.
+    // Releases invalid or excessively stretched carrier connections.
     private void CheckBreakingDistances()
     {
-        List<ulong> disconnectedClients = new List<ulong>();
+        MatchManager match = MatchManager.Instance;
 
-        foreach (KeyValuePair<ulong, NetworkPlayer> entry in carriers)
+        if (match == null || !match.IsPlaying)
+            return;
+
+        List<ulong> disconnectedClients =
+            new List<ulong>();
+
+        foreach (KeyValuePair<ulong, NetworkPlayer> entry
+            in carriers)
         {
             ulong clientId = entry.Key;
             NetworkPlayer player = entry.Value;
 
-            if (player == null || !player.IsSpawned ||
+            if (player == null ||
+                !player.IsSpawned ||
                 player.CarryAnchorTransform == null)
             {
                 disconnectedClients.Add(clientId);
@@ -195,9 +247,12 @@ public class NetworkTreasure : NetworkBehaviour
 
             if (connectionStartTimes.TryGetValue(
                 clientId,
-                out float connectionTime))
+                out double connectionTime))
             {
-                if (Time.time - connectionTime < breakingGracePeriod)
+                double connectionAge =
+                    match.GameplayTime - connectionTime;
+
+                if (connectionAge < breakingGracePeriod)
                     continue;
             }
 
@@ -220,14 +275,18 @@ public class NetworkTreasure : NetworkBehaviour
         }
 
         foreach (ulong clientId in disconnectedClients)
+        {
             Release(clientId);
+        }
     }
 
-    // Clears physical connections and player references when treasure despawns.
+    // Clears carrier connections when the treasure despawns.
     public override void OnNetworkDespawn()
     {
         if (!IsServer)
             return;
+
+        physicsService.ResumePhysics(false);
 
         foreach (NetworkPlayer player in carriers.Values)
         {
@@ -241,28 +300,23 @@ public class NetworkTreasure : NetworkBehaviour
         physicsService.DetachAll();
     }
 
-    // Prevents invalid connection-breaking settings.
+    // Ensures connection settings remain within valid ranges.
     private void OnValidate()
     {
-        breakingDistance = Mathf.Max(0.1f, breakingDistance);
-        breakingGracePeriod = Mathf.Max(0f, breakingGracePeriod);
+        breakingDistance =
+            Mathf.Max(0.1f, breakingDistance);
+
+        breakingGracePeriod =
+            Mathf.Max(0f, breakingGracePeriod);
     }
 
-    // Records the treasure's starting transform when it spawns.
-    public override void OnNetworkSpawn()
-    {
-        if (!IsServer)
-            return;
-
-        initialPosition = transform.position;
-        initialRotation = transform.rotation;
-    }
-    
-    // Restores the treasure to its initial position and state.
+    // Restores the treasure's initial state for a new match.
     public void ResetTreasure()
     {
         if (!IsServer || !IsSpawned)
             return;
+
+        physicsService.ResumePhysics(false);
 
         Release();
 
@@ -300,16 +354,15 @@ public class NetworkTreasure : NetworkBehaviour
         {
             body.position = initialPosition;
             body.rotation = initialRotation;
+
             body.linearVelocity = Vector3.zero;
             body.angularVelocity = Vector3.zero;
         }
 
-        Debug.Log(
-            $"TREASURE RESET | {gameObject.name}"
-        );
+        Debug.Log($"TREASURE RESET | {gameObject.name}");
     }
-    
-    // Records the server-assigned starting position for match resets.
+
+    // Records the treasure's assigned initial spawn transform.
     public void SetInitialTransform(
         Vector3 position,
         Quaternion rotation)

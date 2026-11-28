@@ -20,18 +20,25 @@ public class MatchResultsView : MonoBehaviour
             resultsPanel.SetActive(false);
     }
 
-    // Updates the results display based on the match state.
+    // Updates the results display using the current match state.
     private void Update()
     {
         MatchManager match = MatchManager.Instance;
 
         if (match == null || !match.IsSpawned)
+        {
+            if (resultsVisible)
+                HideResults();
+
             return;
+        }
 
         if (match.CurrentState == MatchState.Finished)
         {
             if (!resultsVisible)
                 ShowResults();
+
+            RefreshResults();
         }
         else if (resultsVisible)
         {
@@ -39,8 +46,20 @@ public class MatchResultsView : MonoBehaviour
         }
     }
 
-    // Displays the winning team and final scores.
+    // Displays the results panel and unlocks the cursor.
     private void ShowResults()
+    {
+        resultsVisible = true;
+
+        if (resultsPanel != null)
+            resultsPanel.SetActive(true);
+
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    // Refreshes the winner, final scores and restart availability.
+    private void RefreshResults()
     {
         MatchManager match = MatchManager.Instance;
         TeamScoreManager scores = TeamScoreManager.Instance;
@@ -48,16 +67,22 @@ public class MatchResultsView : MonoBehaviour
         if (match == null || scores == null)
             return;
 
-        resultsVisible = true;
-
-        if (resultsPanel != null)
-            resultsPanel.SetActive(true);
-
         if (winnerText != null)
         {
-            winnerText.text = match.IsTie
-                ? "IT'S A TIE!"
-                : $"{match.WinningTeam.ToString().ToUpper()} TEAM WINS!";
+            if (match.WinningTeam == PlayerTeam.None &&
+                !match.IsTie)
+            {
+                winnerText.text = "MATCH ENDED";
+            }
+            else if (match.IsTie)
+            {
+                winnerText.text = "IT'S A TIE!";
+            }
+            else
+            {
+                winnerText.text =
+                    $"{match.WinningTeam.ToString().ToUpper()} TEAM WINS!";
+            }
         }
 
         if (scoreText != null)
@@ -77,17 +102,16 @@ public class MatchResultsView : MonoBehaviour
 
         if (restartButton != null)
         {
-            restartButton.gameObject.SetActive(
+            bool isHost =
                 NetworkManager.Singleton != null &&
-                NetworkManager.Singleton.IsHost
-            );
-        }
+                NetworkManager.Singleton.IsHost;
 
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+            restartButton.gameObject.SetActive(isHost);
+            restartButton.interactable = match.CanRestart;
+        }
     }
 
-    // Hides the results screen when another match begins.
+    // Hides the results panel when the match state changes.
     private void HideResults()
     {
         resultsVisible = false;
@@ -95,17 +119,21 @@ public class MatchResultsView : MonoBehaviour
         if (resultsPanel != null)
             resultsPanel.SetActive(false);
 
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
+        MatchManager match = MatchManager.Instance;
+
+        bool lockCursor =
+            match != null && match.IsPlaying;
+
+        Cursor.lockState = lockCursor
+            ? CursorLockMode.Locked
+            : CursorLockMode.None;
+
+        Cursor.visible = !lockCursor;
     }
 
     // Requests a restart from the host's results screen.
     public void OnRestartPressed()
     {
-        if (NetworkManager.Singleton == null ||
-            !NetworkManager.Singleton.IsHost)
-            return;
-
         MatchManager match = MatchManager.Instance;
 
         if (match != null)

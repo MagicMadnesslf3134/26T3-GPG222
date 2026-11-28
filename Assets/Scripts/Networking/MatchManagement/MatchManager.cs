@@ -14,46 +14,28 @@ public class MatchManager : NetworkBehaviour
     [SerializeField] private NetworkPlayerSpawner playerSpawner;
 
     private readonly NetworkVariable<MatchState> matchState =
-        new NetworkVariable<MatchState>(
-            MatchState.Waiting,
-            NetworkVariableReadPermission.Everyone,
-            NetworkVariableWritePermission.Server
-        );
+        new NetworkVariable<MatchState>(MatchState.Waiting);
 
     private readonly NetworkVariable<int> requiredPlayers =
-        new NetworkVariable<int>(
-            2,
-            NetworkVariableReadPermission.Everyone,
-            NetworkVariableWritePermission.Server
-        );
+        new NetworkVariable<int>(2);
 
     private readonly NetworkVariable<int> readyPlayers =
-        new NetworkVariable<int>(
-            0,
-            NetworkVariableReadPermission.Everyone,
-            NetworkVariableWritePermission.Server
-        );
+        new NetworkVariable<int>(0);
 
     private readonly NetworkVariable<double> matchEndTime =
-        new NetworkVariable<double>(
-            0,
-            NetworkVariableReadPermission.Everyone,
-            NetworkVariableWritePermission.Server
-        );
+        new NetworkVariable<double>(0);
 
     private readonly NetworkVariable<PlayerTeam> winningTeam =
-        new NetworkVariable<PlayerTeam>(
-            PlayerTeam.None,
-            NetworkVariableReadPermission.Everyone,
-            NetworkVariableWritePermission.Server
-        );
+        new NetworkVariable<PlayerTeam>(PlayerTeam.None);
 
     private readonly NetworkVariable<bool> isTie =
-        new NetworkVariable<bool>(
-            false,
-            NetworkVariableReadPermission.Everyone,
-            NetworkVariableWritePermission.Server
-        );
+        new NetworkVariable<bool>(false);
+
+    private readonly NetworkVariable<double> pauseStartTime =
+        new NetworkVariable<double>(0);
+
+    private readonly NetworkVariable<double> totalPausedTime =
+        new NetworkVariable<double>(0);
 
     public MatchState CurrentState => matchState.Value;
     public int RequiredPlayers => requiredPlayers.Value;
@@ -65,18 +47,39 @@ public class MatchManager : NetworkBehaviour
     public bool IsPlaying =>
         IsSpawned && CurrentState == MatchState.Playing;
 
+    public bool IsPaused =>
+        IsSpawned && CurrentState == MatchState.Paused;
+
+    public bool CanRestart =>
+        IsSpawned &&
+        ReadyPlayers >= 2 &&
+        (CurrentState == MatchState.Finished || IsPaused);
+
+    public double GameplayTime
+    {
+        get
+        {
+            if (!IsSpawned || NetworkManager == null)
+                return 0;
+
+            double currentTime = IsPaused
+                ? pauseStartTime.Value
+                : NetworkManager.ServerTime.Time;
+
+            return currentTime - totalPausedTime.Value;
+        }
+    }
+
     public float TimeRemaining
     {
         get
         {
-            if (!IsSpawned || NetworkManager == null ||
-                CurrentState != MatchState.Playing)
+            if (!IsPlaying && !IsPaused)
                 return 0f;
 
             return Mathf.Max(
                 0f,
-                (float)(matchEndTime.Value -
-                NetworkManager.ServerTime.Time)
+                (float)(matchEndTime.Value - GameplayTime)
             );
         }
     }
@@ -96,11 +99,13 @@ public class MatchManager : NetworkBehaviour
         Instance = this;
 
         if (playerSpawner == null)
+        {
             playerSpawner =
                 FindFirstObjectByType<NetworkPlayerSpawner>();
+        }
     }
 
-    // Initialises networked match data.
+    // Initialises the networked match state.
     public override void OnNetworkSpawn()
     {
         matchState.OnValueChanged += OnMatchStateChanged;
@@ -112,27 +117,39 @@ public class MatchManager : NetworkBehaviour
             readyPlayers.Value = 0;
             winningTeam.Value = PlayerTeam.None;
             isTie.Value = false;
+            pauseStartTime.Value = 0;
+            totalPausedTime.Value = 0;
         }
 
         MatchStateChanged?.Invoke(matchState.Value);
     }
 
-    // Monitors lobby readiness and match expiration.
+    // Monitors connected players and match expiration.
     private void Update()
     {
-        if (!IsSpawned || !IsServer)
+        if (!IsSpawned || !IsServer || playerSpawner == null)
             return;
 
-        if (matchState.Value == MatchState.Waiting)
+        readyPlayers.Value = playerSpawner.ReadyPlayerCount;
+
+        if (CurrentState == MatchState.Waiting)
         {
-            UpdateLobby();
+            if (ReadyPlayers == RequiredPlayers)
+                StartMatch();
+
             return;
         }
 
-        if (matchState.Value == MatchState.Playing &&
-            NetworkManager.ServerTime.Time >= matchEndTime.Value)
+        if (IsPlaying || IsPaused)
         {
-            FinishMatch();
+            if (ReadyPlayers < 2)
+            {
+                FinishMatch();
+                return;
+            }
+
+            if (IsPlaying && TimeRemaining <= 0f)
+                FinishMatch();
         }
     }
 
@@ -140,34 +157,31 @@ public class MatchManager : NetworkBehaviour
     public void ConfigureRequiredPlayers(int count)
     {
         if (!IsServer || !IsSpawned ||
-            matchState.Value != MatchState.Waiting)
+            CurrentState != MatchState.Waiting)
             return;
 
         requiredPlayers.Value = Mathf.Clamp(count, 2, 4);
     }
 
-    // Updates player readiness and starts a full lobby.
-    private void UpdateLobby()
-    {
-        if (playerSpawner == null)
-            return;
-
-        readyPlayers.Value = playerSpawner.ReadyPlayerCount;
-
-        if (readyPlayers.Value == requiredPlayers.Value)
-            StartMatch();
-    }
-
-    // Starts a new timed match.
+    // Starts a match once the required players have joined.
     public void StartMatch()
     {
         if (!IsServer || !IsSpawned ||
-            matchState.Value != MatchState.Waiting ||
-            readyPlayers.Value != requiredPlayers.Value)
+            CurrentState != MatchState.Waiting ||
+            ReadyPlayers != RequiredPlayers)
             return;
 
+        BeginMatch();
+    }
+
+    // Initialises the timer and begins active gameplay.
+    private void BeginMatch()
+    {
         winningTeam.Value = PlayerTeam.None;
         isTie.Value = false;
+
+        pauseStartTime.Value = 0;
+        totalPausedTime.Value = 0;
 
         matchEndTime.Value =
             NetworkManager.ServerTime.Time + matchDuration;
@@ -177,31 +191,67 @@ public class MatchManager : NetworkBehaviour
         Debug.Log("MATCH STARTED");
     }
 
-    // Finishes gameplay and determines the final results.
-    private void FinishMatch()
+    // Suspends gameplay and records when the pause began.
+    public void PauseMatch()
     {
-        if (!IsServer || matchState.Value != MatchState.Playing)
+        if (!IsHost || !IsPlaying)
             return;
 
-        matchEndTime.Value = NetworkManager.ServerTime.Time;
-        matchState.Value = MatchState.Finished;
+        pauseStartTime.Value =
+            NetworkManager.ServerTime.Time;
+
+        matchState.Value = MatchState.Paused;
+
+        Debug.Log("MATCH PAUSED");
+    }
+
+    // Resumes gameplay without consuming the paused duration.
+    public void ResumeMatch()
+    {
+        if (!IsHost || !IsPaused)
+            return;
+
+        totalPausedTime.Value +=
+            NetworkManager.ServerTime.Time -
+            pauseStartTime.Value;
+
+        matchState.Value = MatchState.Playing;
+
+        pauseStartTime.Value = 0;
+
+        Debug.Log("MATCH RESUMED");
+    }
+
+    // Ends gameplay and calculates the final match results.
+    private void FinishMatch()
+    {
+        if (!IsServer || (!IsPlaying && !IsPaused))
+            return;
 
         CalculateWinner();
+
+        matchState.Value = MatchState.Finished;
+        matchEndTime.Value = 0;
+
         ReleaseAllTreasure();
 
         Debug.Log("MATCH FINISHED");
     }
 
-    // Calculates the winner using scores from participating teams.
+    // Determines the winner using only connected teams.
     private void CalculateWinner()
     {
         TeamScoreManager scores = TeamScoreManager.Instance;
 
-        if (scores == null)
+        winningTeam.Value = PlayerTeam.None;
+        isTie.Value = false;
+
+        if (scores == null || playerSpawner == null)
             return;
 
         int highestScore = int.MinValue;
         int teamsAtHighestScore = 0;
+
         PlayerTeam highestTeam = PlayerTeam.None;
 
         PlayerTeam[] teams =
@@ -212,17 +262,17 @@ public class MatchManager : NetworkBehaviour
             PlayerTeam.Yellow
         };
 
-        int participatingTeams =
-            Mathf.Clamp(requiredPlayers.Value, 2, 4);
-
-        for (int i = 0; i < participatingTeams; i++)
+        foreach (PlayerTeam team in teams)
         {
-            int score = scores.GetScore(teams[i]);
+            if (!playerSpawner.IsTeamActive(team))
+                continue;
+
+            int score = scores.GetScore(team);
 
             if (score > highestScore)
             {
                 highestScore = score;
-                highestTeam = teams[i];
+                highestTeam = team;
                 teamsAtHighestScore = 1;
             }
             else if (score == highestScore)
@@ -232,11 +282,13 @@ public class MatchManager : NetworkBehaviour
         }
 
         isTie.Value = teamsAtHighestScore > 1;
-        winningTeam.Value =
-            isTie.Value ? PlayerTeam.None : highestTeam;
+
+        winningTeam.Value = isTie.Value
+            ? PlayerTeam.None
+            : highestTeam;
     }
 
-    // Disconnects all carrying joints at the end of the match.
+    // Releases every remaining treasure connection.
     private void ReleaseAllTreasure()
     {
         NetworkTreasure[] treasures =
@@ -251,16 +303,13 @@ public class MatchManager : NetworkBehaviour
         }
     }
 
-    
-    // Resets gameplay systems before starting a new match.
+    // Resets gameplay for the remaining connected players.
     public void RestartMatch()
     {
-        if (!IsServer || !IsSpawned ||
-            matchState.Value != MatchState.Finished)
+        if (!IsHost || !CanRestart || playerSpawner == null)
             return;
 
-        if (playerSpawner == null ||
-            playerSpawner.ReadyPlayerCount != requiredPlayers.Value)
+        if (playerSpawner.ReadyPlayerCount < 2)
             return;
 
         TeamScoreManager scores = TeamScoreManager.Instance;
@@ -294,20 +343,12 @@ public class MatchManager : NetworkBehaviour
 
         scores.ResetScores();
 
-        winningTeam.Value = PlayerTeam.None;
-        isTie.Value = false;
+        BeginMatch();
 
-        matchEndTime.Value =
-            NetworkManager.ServerTime.Time + matchDuration;
-
-        matchState.Value = MatchState.Playing;
-
-        Debug.Log(
-            "MATCH RESTARTED | All gameplay systems reset."
-        );
+        Debug.Log("MATCH RESTARTED");
     }
 
-    // Notifies views when the match state changes.
+    // Notifies presentation systems when the match state changes.
     private void OnMatchStateChanged(
         MatchState previous,
         MatchState current)
@@ -315,13 +356,13 @@ public class MatchManager : NetworkBehaviour
         MatchStateChanged?.Invoke(current);
     }
 
-    // Removes network state listeners on despawn.
+    // Removes network state listeners when despawning.
     public override void OnNetworkDespawn()
     {
         matchState.OnValueChanged -= OnMatchStateChanged;
     }
 
-    // Clears the singleton when destroyed.
+    // Clears the singleton reference when destroyed.
     public override void OnDestroy()
     {
         if (Instance == this)

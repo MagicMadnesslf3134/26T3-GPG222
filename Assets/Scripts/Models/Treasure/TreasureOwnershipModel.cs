@@ -26,39 +26,51 @@ public class TreasureOwnershipModel : NetworkBehaviour
 
     private bool isSecuring;
     private PlayerTeam pendingDepositTeam = PlayerTeam.None;
+
     private int lastDisplayedSecond = -1;
 
-    public int ScoreValue => treasureModel != null
-        ? treasureModel.Value
-        : 0;
+    public int ScoreValue =>
+        treasureModel != null ? treasureModel.Value : 0;
 
     public PlayerTeam OwningTeam => owningTeam.Value;
 
     public bool IsSecuring => isSecuring;
 
-    public PlayerTeam PendingDepositTeam => pendingDepositTeam;
+    public PlayerTeam PendingDepositTeam =>
+        pendingDepositTeam;
 
     public bool IsProtected =>
-        IsSpawned &&
-        NetworkManager != null &&
-        NetworkManager.ServerTime.Time < protectionEndTime.Value;
+        ProtectionTimeRemaining > 0f;
 
-    public float ProtectionTimeRemaining =>
-    !IsSpawned || NetworkManager == null
-        ? 0f
-        : Mathf.Max(
-            0f,
-            (float)(protectionEndTime.Value -
-            NetworkManager.ServerTime.Time)
-        );
+    public float ProtectionTimeRemaining
+    {
+        get
+        {
+            MatchManager match = MatchManager.Instance;
 
-    // Retrieves the treasure model containing the treasure's score value.
+            if (!IsSpawned ||
+                match == null ||
+                !match.IsSpawned ||
+                protectionEndTime.Value <= 0)
+                return 0f;
+
+            return Mathf.Max(
+                0f,
+                (float)(
+                    protectionEndTime.Value -
+                    match.GameplayTime
+                )
+            );
+        }
+    }
+
+    // Retrieves the associated treasure model.
     private void Awake()
     {
         treasureModel = GetComponent<TreasureModel>();
     }
 
-    // Resets ownership and protection when the treasure spawns on the server.
+    // Initialises server-authoritative ownership information.
     public override void OnNetworkSpawn()
     {
         if (!IsServer)
@@ -69,13 +81,18 @@ public class TreasureOwnershipModel : NetworkBehaviour
 
         isSecuring = false;
         pendingDepositTeam = PlayerTeam.None;
+        lastDisplayedSecond = -1;
     }
 
-    // Marks the treasure as being secured while it falls into a nest.
+    // Begins securing a treasure for the depositing team.
     public bool BeginDeposit(PlayerTeam team)
     {
+        MatchManager match = MatchManager.Instance;
+
         if (!IsServer ||
             !IsSpawned ||
+            match == null ||
+            !match.IsPlaying ||
             isSecuring ||
             team == PlayerTeam.None)
             return false;
@@ -86,11 +103,15 @@ public class TreasureOwnershipModel : NetworkBehaviour
         return true;
     }
 
-    // Finalises treasure ownership and starts protection after landing.
+    // Completes ownership transfer and starts deposit protection.
     public void CompleteDeposit()
     {
+        MatchManager match = MatchManager.Instance;
+
         if (!IsServer ||
             !IsSpawned ||
+            match == null ||
+            !match.IsPlaying ||
             !isSecuring ||
             pendingDepositTeam == PlayerTeam.None)
             return;
@@ -98,7 +119,7 @@ public class TreasureOwnershipModel : NetworkBehaviour
         owningTeam.Value = pendingDepositTeam;
 
         protectionEndTime.Value =
-            NetworkManager.ServerTime.Time + protectionDuration;
+            match.GameplayTime + protectionDuration;
 
         Debug.Log(
             $"PROTECTION STARTED | " +
@@ -109,11 +130,17 @@ public class TreasureOwnershipModel : NetworkBehaviour
 
         isSecuring = false;
         pendingDepositTeam = PlayerTeam.None;
+        lastDisplayedSecond = -1;
     }
 
-    // Determines whether a player is allowed to grab this treasure.
+    // Determines whether the specified team can collect the treasure.
     public bool CanBeGrabbedBy(PlayerTeam team)
     {
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
+            return false;
+
         if (team == PlayerTeam.None)
             return false;
 
@@ -126,19 +153,25 @@ public class TreasureOwnershipModel : NetworkBehaviour
     // Ensures the protection duration cannot be negative.
     private void OnValidate()
     {
-        protectionDuration = Mathf.Max(0f, protectionDuration);
+        protectionDuration =
+            Mathf.Max(0f, protectionDuration);
     }
 
-    // Displays the remaining protection time once per second on the server.
+    // Reports protection countdown changes during active gameplay.
     private void Update()
     {
         if (!IsSpawned || !IsServer)
             return;
 
+        MatchManager match = MatchManager.Instance;
+
+        if (match == null || !match.IsPlaying)
+            return;
+
         if (!IsProtected)
         {
             lastDisplayedSecond = -1;
-        return;
+            return;
         }
 
         int remainingSeconds =
@@ -155,8 +188,8 @@ public class TreasureOwnershipModel : NetworkBehaviour
             $"Remaining: {ProtectionTimeRemaining:F2}s"
         );
     }
-    
-    // Clears treasure ownership, pending deposits and protection.
+
+    // Clears ownership and protection for a new match.
     public void ResetOwnership()
     {
         if (!IsServer || !IsSpawned)
@@ -167,10 +200,10 @@ public class TreasureOwnershipModel : NetworkBehaviour
 
         isSecuring = false;
         pendingDepositTeam = PlayerTeam.None;
+        lastDisplayedSecond = -1;
 
         Debug.Log(
             $"TREASURE OWNERSHIP RESET | {gameObject.name}"
         );
     }
-
 }

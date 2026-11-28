@@ -12,38 +12,43 @@ public class PlayerBoostService : NetworkBehaviour
 
     private PlayerMovementService movementService;
 
-    private float boostEndTime;
-    private float nextBoostTime;
+    private double boostEndTime;
+    private double nextBoostTime;
+
     private bool isBoosting;
 
     public bool IsBoosting => isBoosting;
 
-    // Retrieves the movement service responsible for applying boosts.
+    // Retrieves the player's movement service.
     private void Awake()
     {
-        movementService = GetComponent<PlayerMovementService>();
+        movementService =
+            GetComponent<PlayerMovementService>();
     }
 
-    // Resets the boost state when the player spawns on the server.
+    // Initialises the server-authoritative boost state.
     public override void OnNetworkSpawn()
     {
         if (!IsServer)
             return;
 
         isBoosting = false;
-        boostEndTime = 0f;
-        nextBoostTime = 0f;
+        boostEndTime = 0;
+        nextBoostTime = 0;
 
         movementService.SetBoostMultiplier(1f);
     }
 
-    // Ends boosts when their duration expires or gameplay stops.
+    // Updates boost expiration while preserving paused boosts.
     private void Update()
     {
         if (!IsSpawned || !IsServer)
             return;
 
         MatchManager match = MatchManager.Instance;
+
+        if (match != null && match.IsPaused)
+            return;
 
         if (match == null || !match.IsPlaying)
         {
@@ -53,11 +58,14 @@ public class PlayerBoostService : NetworkBehaviour
             return;
         }
 
-        if (isBoosting && Time.time >= boostEndTime)
+        if (isBoosting &&
+            match.GameplayTime >= boostEndTime)
+        {
             EndBoost();
+        }
     }
 
-    // Activates a boost only during an active match.
+    // Activates a boost when gameplay and cooldown conditions permit.
     public bool TryActivateBoost()
     {
         if (!IsServer || !IsSpawned)
@@ -68,20 +76,24 @@ public class PlayerBoostService : NetworkBehaviour
         if (match == null || !match.IsPlaying)
             return false;
 
-        if (isBoosting || Time.time < nextBoostTime)
+        double currentTime = match.GameplayTime;
+
+        if (isBoosting || currentTime < nextBoostTime)
             return false;
 
         isBoosting = true;
 
-        boostEndTime = Time.time + boostDuration;
-        nextBoostTime = Time.time + boostCooldown;
+        boostEndTime = currentTime + boostDuration;
+        nextBoostTime = currentTime + boostCooldown;
 
-        movementService.SetBoostMultiplier(boostSpeedMultiplier);
+        movementService.SetBoostMultiplier(
+            boostSpeedMultiplier
+        );
 
         return true;
     }
 
-    // Restores the player's normal movement speed.
+    // Restores the player's normal movement multiplier.
     private void EndBoost()
     {
         isBoosting = false;
@@ -90,22 +102,27 @@ public class PlayerBoostService : NetworkBehaviour
             movementService.SetBoostMultiplier(1f);
     }
 
-    // Removes active boosts when the player despawns.
+    // Clears the active boost when the player despawns.
     public override void OnNetworkDespawn()
     {
         if (IsServer)
             EndBoost();
     }
 
-    // Prevents invalid boost settings in the Inspector.
+    // Ensures boost settings remain within valid ranges.
     private void OnValidate()
     {
-        boostSpeedMultiplier = Mathf.Max(1f, boostSpeedMultiplier);
-        boostDuration = Mathf.Max(0.05f, boostDuration);
-        boostCooldown = Mathf.Max(boostDuration, boostCooldown);
+        boostSpeedMultiplier =
+            Mathf.Max(1f, boostSpeedMultiplier);
+
+        boostDuration =
+            Mathf.Max(0.05f, boostDuration);
+
+        boostCooldown =
+            Mathf.Max(boostDuration, boostCooldown);
     }
-    
-    // Clears the boost and cooldown for a fresh match.
+
+    // Resets the boost duration and cooldown for a new match.
     public void ResetBoost()
     {
         if (!IsServer || !IsSpawned)
@@ -113,8 +130,8 @@ public class PlayerBoostService : NetworkBehaviour
 
         EndBoost();
 
-        boostEndTime = 0f;
-        nextBoostTime = 0f;
+        boostEndTime = 0;
+        nextBoostTime = 0;
 
         Debug.Log(
             $"BOOST RESET | Player: {OwnerClientId}"
