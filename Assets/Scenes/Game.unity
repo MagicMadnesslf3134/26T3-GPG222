@@ -1952,6 +1952,7 @@ MonoBehaviour:
   joinButton: {fileID: 1194840052}
   joinCodePanel: {fileID: 1647760579}
   joinCodeText: {fileID: 1612608683}
+  connectionTimeout: 20
 --- !u!4 &343370977
 Transform:
   m_ObjectHideFlags: 0
@@ -6609,6 +6610,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   playerCountText: {fileID: 1325725459}
   statusText: {fileID: 1934000864}
+  leaveButton: {fileID: 30637311}
 --- !u!1 &1313543302
 GameObject:
   m_ObjectHideFlags: 0
@@ -7130,6 +7132,7 @@ MonoBehaviour:
     NetworkTopology: 0
     UseCMBService: 0
     AutoSpawnPlayerPrefabClientSide: 1
+    NetworkMessageMetrics: 1
     NetworkProfilingMetrics: 1
     OldPrefabList: []
   RunInBackground: 1
@@ -8922,7 +8925,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: 31321ba15b8f8eb4c954353edc038b1d, type: 2}
+  - {fileID: 2100000, guid: d902d130d13e8b647a1cf887700c46c2, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -8962,7 +8965,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 5, y: 1, z: 5}
+  m_LocalScale: {x: 8, y: 1, z: 8}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 2108743602}

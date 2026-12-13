@@ -19,6 +19,10 @@ public class PlayerView : MonoBehaviour
     private NetworkPlayer networkPlayer;
 
     private float cameraPitch;
+    private float desiredCameraYaw;
+
+    private bool isLocalPlayer;
+    private bool cameraYawInitialised;
 
     public Transform PlayerCameraTransform =>
         playerCamera != null ? playerCamera.transform : null;
@@ -52,9 +56,31 @@ public class PlayerView : MonoBehaviour
         networkPlayer.CameraResetRequested -= ResetCamera;
     }
 
+    // Maintains local camera orientation as authoritative rotation changes.
+    private void LateUpdate()
+    {
+        if (!isLocalPlayer || !networkPlayer.IsSpawned)
+            return;
+
+        MatchManager match = MatchManager.Instance;
+
+        if (!cameraYawInitialised)
+        {
+            if (match == null || !match.IsPlaying)
+                return;
+
+            InitialiseCameraYaw();
+        }
+
+        ApplyCameraRotation();
+    }
+
     // Configures camera access and visibility according to ownership.
     private void SetLocalPlayer(bool isLocal)
     {
+        isLocalPlayer = isLocal;
+        cameraYawInitialised = false;
+
         if (playerCamera != null)
             playerCamera.enabled = isLocal;
 
@@ -69,11 +95,36 @@ public class PlayerView : MonoBehaviour
                     renderer.enabled = !isLocal;
             }
         }
+
+        cameraPitch = 0f;
+
+        if (cameraHolder != null)
+            cameraHolder.localRotation = Quaternion.identity;
     }
 
-    // Rotates the camera vertically within the permitted viewing range.
-    private void RotateCamera(float pitchDelta)
+    // Initialises the desired camera yaw from the current player rotation.
+    private void InitialiseCameraYaw()
     {
+        desiredCameraYaw = transform.eulerAngles.y;
+        cameraYawInitialised = true;
+    }
+
+    // Processes horizontal and vertical camera input locally.
+    private void RotateCamera(
+        float yawDelta,
+        float pitchDelta)
+    {
+        if (!isLocalPlayer)
+            return;
+
+        if (!cameraYawInitialised)
+            InitialiseCameraYaw();
+
+        desiredCameraYaw = Mathf.Repeat(
+            desiredCameraYaw + yawDelta,
+            360f
+        );
+
         cameraPitch -= pitchDelta;
 
         cameraPitch = Mathf.Clamp(
@@ -82,20 +133,43 @@ public class PlayerView : MonoBehaviour
             maximumPitch
         );
 
-        if (cameraHolder != null)
-        {
-            cameraHolder.localRotation =
-                Quaternion.Euler(cameraPitch, 0f, 0f);
-        }
+        ApplyCameraRotation();
     }
 
-    // Restores the camera to its default forward-facing angle.
-    private void ResetCamera()
+    // Compensates for authoritative body rotation to maintain camera direction.
+    private void ApplyCameraRotation()
+    {
+        if (cameraHolder == null)
+            return;
+
+        float parentYaw = transform.eulerAngles.y;
+
+        float localYawOffset = Mathf.DeltaAngle(
+            parentYaw,
+            desiredCameraYaw
+        );
+
+        cameraHolder.localRotation =
+            Quaternion.Euler(
+                cameraPitch,
+                localYawOffset,
+                0f
+            );
+    }
+
+    // Restores camera orientation using the authoritative player yaw.
+    private void ResetCamera(float authoritativeYaw)
     {
         cameraPitch = 0f;
 
-        if (cameraHolder != null)
-            cameraHolder.localRotation = Quaternion.identity;
+        desiredCameraYaw = Mathf.Repeat(
+            authoritativeYaw,
+            360f
+        );
+
+        cameraYawInitialised = true;
+
+        ApplyCameraRotation();
     }
 
     // Restricts the maximum camera pitch to a valid viewing range.

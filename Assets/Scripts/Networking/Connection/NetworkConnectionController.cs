@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -25,8 +26,12 @@ public class NetworkConnectionController : MonoBehaviour
     [SerializeField] private GameObject joinCodePanel;
     [SerializeField] private TMP_Text joinCodeText;
 
+    [Header("Connection Settings")]
+    [SerializeField] private float connectionTimeout = 20f;
+
     private NetworkManager networkManager;
     private RelayConnectionService relayService;
+    private WaitingLobbyView waitingLobbyView;
 
     private bool sessionStarted;
     private bool isConnecting;
@@ -34,11 +39,21 @@ public class NetworkConnectionController : MonoBehaviour
 
     private string currentJoinCode = string.Empty;
 
-    // Retrieves connection services and registers network callbacks.
+    private static string pendingMenuStatus = string.Empty;
+
+    // Retrieves connection services and begins background preparation.
     private void Start()
     {
         networkManager = NetworkManager.Singleton;
         relayService = GetComponent<RelayConnectionService>();
+
+        if (waitingPanel != null)
+        {
+            waitingLobbyView =
+                waitingPanel.GetComponentInChildren<WaitingLobbyView>(
+                    true
+                );
+        }
 
         if (networkManager == null)
         {
@@ -63,8 +78,44 @@ public class NetworkConnectionController : MonoBehaviour
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
 
-        SetConnectionStatus("Ready to connect.");
+        if (!string.IsNullOrEmpty(pendingMenuStatus))
+        {
+            SetConnectionStatus(pendingMenuStatus);
+            pendingMenuStatus = string.Empty;
+        }
+        else
+        {
+            SetConnectionStatus("Ready to connect.");
+        }
+
         SetConnectionControls(true);
+
+        PrepareOnlineServices();
+    }
+
+    // Initialises and authenticates online services in the background.
+    private async void PrepareOnlineServices()
+    {
+        try
+        {
+            await relayService.PrepareServicesAsync();
+
+            if (this == null || isReturningToMenu)
+                return;
+
+            Debug.Log("ONLINE SERVICES READY");
+        }
+        catch (Exception exception)
+        {
+            if (this == null)
+                return;
+
+            Debug.LogWarning(
+                "Background services preparation failed. " +
+                "Services will be retried on connection. " +
+                exception.Message
+            );
+        }
     }
 
     // Creates a Relay allocation and starts the NGO host.
@@ -73,16 +124,26 @@ public class NetworkConnectionController : MonoBehaviour
         if (!CanStartConnection())
             return;
 
-        BeginConnection("Creating Relay session...");
+        int selectedPlayers = playerCountDropdown != null
+            ? playerCountDropdown.value + 2
+            : 2;
+
+        double connectionStartTime =
+            Time.realtimeSinceStartupAsDouble;
+
+        BeginConnection("Preparing online services...");
 
         try
         {
-            int selectedPlayers = playerCountDropdown != null
-                ? playerCountDropdown.value + 2
-                : 2;
-
             UnityTransport transport =
                 networkManager.GetComponent<UnityTransport>();
+
+            await relayService.InitialiseAsync();
+
+            if (this == null || isReturningToMenu)
+                return;
+
+            SetConnectionStatus("Creating Relay session...");
 
             currentJoinCode =
                 await relayService.CreateRelayAsync(
@@ -104,6 +165,9 @@ public class NetworkConnectionController : MonoBehaviour
                 );
             }
 
+            if (isReturningToMenu)
+                return;
+
             MatchManager match = MatchManager.Instance;
 
             if (match == null || !match.IsSpawned)
@@ -117,11 +181,16 @@ public class NetworkConnectionController : MonoBehaviour
 
             ShowWaitingPanel(true);
 
+            LogConnectionTime(
+                "HOST CONNECTION",
+                connectionStartTime
+            );
+
             Debug.Log("RELAY HOST STARTED");
         }
         catch (Exception exception)
         {
-            if (this != null)
+            if (this != null && !isReturningToMenu)
             {
                 HandleConnectionFailure(
                     "Unable to host game.",
@@ -136,7 +205,7 @@ public class NetworkConnectionController : MonoBehaviour
         }
     }
 
-    // Joins a Relay allocation and starts the NGO client.
+    // Joins a Relay allocation and confirms the NGO client connection.
     public async void StartClient()
     {
         if (!CanStartConnection())
@@ -152,12 +221,22 @@ public class NetworkConnectionController : MonoBehaviour
             return;
         }
 
-        BeginConnection("Joining Relay session...");
+        double connectionStartTime =
+            Time.realtimeSinceStartupAsDouble;
+
+        BeginConnection("Preparing online services...");
 
         try
         {
             UnityTransport transport =
                 networkManager.GetComponent<UnityTransport>();
+
+            await relayService.InitialiseAsync();
+
+            if (this == null || isReturningToMenu)
+                return;
+
+            SetConnectionStatus("Joining Relay session...");
 
             await relayService.JoinRelayAsync(
                 enteredCode,
@@ -180,14 +259,31 @@ public class NetworkConnectionController : MonoBehaviour
                 );
             }
 
-            if (!isReturningToMenu)
-                ShowWaitingPanel(false);
+            double networkStartTime =
+                Time.realtimeSinceStartupAsDouble;
 
-            Debug.Log("RELAY CLIENT STARTED");
+            await WaitForClientConnectionAsync();
+
+            if (this == null || isReturningToMenu)
+                return;
+
+            LogConnectionTime(
+                "NGO CLIENT CONNECTION",
+                networkStartTime
+            );
+
+            ShowWaitingPanel(false);
+
+            LogConnectionTime(
+                "TOTAL CLIENT CONNECTION",
+                connectionStartTime
+            );
+
+            Debug.Log("RELAY CLIENT CONNECTED");
         }
         catch (Exception exception)
         {
-            if (this != null)
+            if (this != null && !isReturningToMenu)
             {
                 HandleConnectionFailure(
                     "Unable to join game. Check your join code.",
@@ -199,6 +295,47 @@ public class NetworkConnectionController : MonoBehaviour
         {
             if (this != null)
                 FinishConnectionAttempt();
+        }
+    }
+
+    // Waits until the client connects or the connection attempt fails.
+    private async Task WaitForClientConnectionAsync()
+    {
+        double startTime =
+            Time.realtimeSinceStartupAsDouble;
+
+        while (true)
+        {
+            if (this == null || isReturningToMenu)
+                return;
+
+            if (networkManager == null)
+            {
+                throw new InvalidOperationException(
+                    "NetworkManager is unavailable."
+                );
+            }
+
+            if (networkManager.IsConnectedClient)
+                return;
+
+            if (!networkManager.IsListening ||
+                networkManager.ShutdownInProgress)
+            {
+                throw new InvalidOperationException(
+                    "The network connection was interrupted."
+                );
+            }
+
+            if (Time.realtimeSinceStartupAsDouble -
+                startTime >= connectionTimeout)
+            {
+                throw new TimeoutException(
+                    "The client connection timed out."
+                );
+            }
+
+            await Task.Yield();
         }
     }
 
@@ -214,12 +351,25 @@ public class NetworkConnectionController : MonoBehaviour
                !isReturningToMenu;
     }
 
-    // Disables connection controls while an online request is pending.
+    // Displays the waiting interface immediately after a connection request.
     private void BeginConnection(string status)
     {
         isConnecting = true;
 
         SetConnectionControls(false);
+
+        if (joinCodePanel != null)
+            joinCodePanel.SetActive(false);
+
+        if (waitingLobbyView != null)
+            waitingLobbyView.BeginConnecting(status);
+
+        if (waitingPanel != null)
+            waitingPanel.SetActive(true);
+
+        if (networkPanel != null)
+            networkPanel.SetActive(false);
+
         SetConnectionStatus(status);
     }
 
@@ -250,11 +400,17 @@ public class NetworkConnectionController : MonoBehaviour
             networkManager.IsListening ||
             networkManager.ShutdownInProgress)
         {
-            LeaveSession();
+            pendingMenuStatus = message;
+
+            BeginSessionShutdown();
+
             return;
         }
 
         sessionStarted = false;
+
+        if (waitingLobbyView != null)
+            waitingLobbyView.EndConnecting();
 
         if (joinCodePanel != null)
             joinCodePanel.SetActive(false);
@@ -287,9 +443,12 @@ public class NetworkConnectionController : MonoBehaviour
     {
         if (connectionStatusText != null)
             connectionStatusText.text = status;
+
+        if (isConnecting && waitingLobbyView != null)
+            waitingLobbyView.SetConnectingStatus(status);
     }
 
-    // Displays the waiting interface and the host's Relay join code.
+    // Displays the connected waiting interface and the host's join code.
     private void ShowWaitingPanel(bool isHost)
     {
         if (isReturningToMenu)
@@ -306,6 +465,9 @@ public class NetworkConnectionController : MonoBehaviour
 
         if (waitingPanel != null)
             waitingPanel.SetActive(true);
+
+        if (waitingLobbyView != null)
+            waitingLobbyView.EndConnecting();
     }
 
     // Copies the host's current Relay join code to the clipboard.
@@ -319,6 +481,21 @@ public class NetworkConnectionController : MonoBehaviour
         GUIUtility.systemCopyBuffer = currentJoinCode;
 
         Debug.Log("RELAY JOIN CODE COPIED");
+    }
+
+    // Records the elapsed time associated with a connection operation.
+    private void LogConnectionTime(
+        string operation,
+        double startTime)
+    {
+        double elapsedTime =
+            Time.realtimeSinceStartupAsDouble -
+            startTime;
+
+        Debug.Log(
+            $"{operation} | " +
+            $"Duration: {elapsedTime:F3} seconds"
+        );
     }
 
     // Returns the local player to the menu after disconnection.
@@ -338,7 +515,11 @@ public class NetworkConnectionController : MonoBehaviour
         {
             Debug.Log("LOCAL PLAYER DISCONNECTED");
 
-            LeaveSession();
+            pendingMenuStatus = isConnecting
+                ? "Unable to establish a connection."
+                : "Disconnected from the game.";
+
+            BeginSessionShutdown();
         }
     }
 
@@ -346,18 +527,44 @@ public class NetworkConnectionController : MonoBehaviour
     private void HandleClientStopped(bool wasHost)
     {
         if (sessionStarted && !isReturningToMenu)
-            LeaveSession();
+        {
+            pendingMenuStatus = "Connection closed.";
+
+            BeginSessionShutdown();
+        }
     }
 
     // Recovers the connection menu when the local server stops.
     private void HandleServerStopped(bool wasHost)
     {
         if (sessionStarted && !isReturningToMenu)
-            LeaveSession();
+        {
+            pendingMenuStatus = "Session closed.";
+
+            BeginSessionShutdown();
+        }
+    }
+
+    // Handles requests to leave an established network session.
+    public void LeaveSession()
+    {
+        if (isReturningToMenu)
+            return;
+
+        if (isConnecting)
+        {
+            Debug.Log(
+                "Please wait for the connection attempt to finish."
+            );
+
+            return;
+        }
+
+        BeginSessionShutdown();
     }
 
     // Begins the controlled shutdown of the current network session.
-    public void LeaveSession()
+    private void BeginSessionShutdown()
     {
         if (isReturningToMenu)
             return;
@@ -365,6 +572,15 @@ public class NetworkConnectionController : MonoBehaviour
         isReturningToMenu = true;
 
         SetConnectionControls(false);
+
+        if (waitingLobbyView != null &&
+            waitingPanel != null &&
+            waitingPanel.activeInHierarchy)
+        {
+            waitingLobbyView.BeginConnecting(
+                "Returning to menu..."
+            );
+        }
 
         StartCoroutine(ReturnToMenu());
     }
@@ -436,5 +652,12 @@ public class NetworkConnectionController : MonoBehaviour
     private void OnDestroy()
     {
         UnsubscribeNetworkCallbacks();
+    }
+
+    // Prevents invalid connection timeout settings.
+    private void OnValidate()
+    {
+        connectionTimeout =
+            Mathf.Max(1f, connectionTimeout);
     }
 }

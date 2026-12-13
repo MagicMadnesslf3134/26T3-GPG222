@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 using Unity.Netcode;
-using Unity.Netcode.Components;
 
 public class NetworkPlayerSpawner : MonoBehaviour
 {
@@ -242,9 +241,6 @@ public class NetworkPlayerSpawner : MonoBehaviour
 
             TeleportPlayer(player, spawnPoints[slot]);
 
-            if (networkPlayer != null)
-                networkPlayer.ResetPlayerCamera();
-
             Debug.Log(
                 $"PLAYER RESET | Client: {clientId} | " +
                 $"Team: {teams[slot]}"
@@ -252,7 +248,7 @@ public class NetworkPlayerSpawner : MonoBehaviour
         }
     }
 
-    // Teleports a player while temporarily disabling collision movement.
+    // Teleports a player and resets their local camera orientation.
     private void TeleportPlayer(
         NetworkObject player,
         Transform spawnPoint)
@@ -260,8 +256,11 @@ public class NetworkPlayerSpawner : MonoBehaviour
         CharacterController characterController =
             player.GetComponent<CharacterController>();
 
-        NetworkTransform networkTransform =
-            player.GetComponent<NetworkTransform>();
+        CustomNetworkTransform networkTransform =
+            player.GetComponent<CustomNetworkTransform>();
+
+        NetworkPlayer networkPlayer =
+            player.GetComponent<NetworkPlayer>();
 
         bool wasEnabled =
             characterController != null &&
@@ -274,12 +273,15 @@ public class NetworkPlayerSpawner : MonoBehaviour
         {
             networkTransform.Teleport(
                 spawnPoint.position,
-                spawnPoint.rotation,
-                player.transform.localScale
+                spawnPoint.rotation
             );
         }
         else
         {
+            Debug.LogWarning(
+                "CustomNetworkTransform is missing from the player."
+            );
+
             player.transform.SetPositionAndRotation(
                 spawnPoint.position,
                 spawnPoint.rotation
@@ -288,5 +290,8 @@ public class NetworkPlayerSpawner : MonoBehaviour
 
         if (characterController != null)
             characterController.enabled = wasEnabled;
+
+        if (networkPlayer != null)
+            networkPlayer.ResetPlayerCamera();
     }
 }

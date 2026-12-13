@@ -30,14 +30,31 @@ public class RelayConnectionService : MonoBehaviour
                 InitialiseServicesAsync();
         }
 
+        Task activeTask = initialisationTask;
+
         try
         {
-            await initialisationTask;
+            await activeTask;
         }
         finally
         {
-            initialisationTask = null;
+            if (initialisationTask == activeTask)
+                initialisationTask = null;
         }
+    }
+
+    // Prepares online services before a connection is requested.
+    public async Task PrepareServicesAsync()
+    {
+        double startTime =
+            Time.realtimeSinceStartupAsDouble;
+
+        await InitialiseAsync();
+
+        LogOperationTime(
+            "SERVICES PREPARATION",
+            startTime
+        );
     }
 
     // Establishes an authenticated connection to Unity Gaming Services.
@@ -46,13 +63,29 @@ public class RelayConnectionService : MonoBehaviour
         if (UnityServices.State !=
             ServicesInitializationState.Initialized)
         {
+            double startTime =
+                Time.realtimeSinceStartupAsDouble;
+
             await UnityServices.InitializeAsync();
+
+            LogOperationTime(
+                "UNITY SERVICES INITIALISATION",
+                startTime
+            );
         }
 
         if (!AuthenticationService.Instance.IsSignedIn)
         {
+            double startTime =
+                Time.realtimeSinceStartupAsDouble;
+
             await AuthenticationService.Instance
                 .SignInAnonymouslyAsync();
+
+            LogOperationTime(
+                "ANONYMOUS AUTHENTICATION",
+                startTime
+            );
         }
 
         Debug.Log("UNITY SERVICES INITIALISED");
@@ -82,13 +115,36 @@ public class RelayConnectionService : MonoBehaviour
 
         int maximumConnections = totalPlayers - 1;
 
+        double allocationStartTime =
+            Time.realtimeSinceStartupAsDouble;
+
         Allocation allocation =
             await RelayService.Instance
                 .CreateAllocationAsync(maximumConnections);
 
+        LogOperationTime(
+            "RELAY ALLOCATION CREATION",
+            allocationStartTime
+        );
+
+        double joinCodeStartTime =
+            Time.realtimeSinceStartupAsDouble;
+
         string joinCode =
             await RelayService.Instance
                 .GetJoinCodeAsync(allocation.AllocationId);
+
+        LogOperationTime(
+            "RELAY JOIN CODE GENERATION",
+            joinCodeStartTime
+        );
+
+        if (transport == null)
+        {
+            throw new InvalidOperationException(
+                "UnityTransport is unavailable."
+            );
+        }
 
         transport.SetRelayServerData(
             AllocationUtils.ToRelayServerData(
@@ -127,9 +183,24 @@ public class RelayConnectionService : MonoBehaviour
 
         await InitialiseAsync();
 
+        double allocationStartTime =
+            Time.realtimeSinceStartupAsDouble;
+
         JoinAllocation allocation =
             await RelayService.Instance
                 .JoinAllocationAsync(validatedCode);
+
+        LogOperationTime(
+            "RELAY ALLOCATION JOIN",
+            allocationStartTime
+        );
+
+        if (transport == null)
+        {
+            throw new InvalidOperationException(
+                "UnityTransport is unavailable."
+            );
+        }
 
         transport.SetRelayServerData(
             AllocationUtils.ToRelayServerData(
@@ -139,6 +210,21 @@ public class RelayConnectionService : MonoBehaviour
         );
 
         Debug.Log("RELAY ALLOCATION JOINED");
+    }
+
+    // Records the elapsed time associated with an online operation.
+    private void LogOperationTime(
+        string operation,
+        double startTime)
+    {
+        double elapsedTime =
+            Time.realtimeSinceStartupAsDouble -
+            startTime;
+
+        Debug.Log(
+            $"{operation} | " +
+            $"Duration: {elapsedTime:F3} seconds"
+        );
     }
 
     // Verifies authentication independently of the networking session.

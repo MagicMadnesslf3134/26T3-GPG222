@@ -8,18 +8,20 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private float mouseSensitivity = 0.15f;
 
     private PlayerInputController inputController;
+    private NetworkPlayer networkPlayer;
 
     public event Action<Vector2, float> MovementRequested;
-    public event Action<float> CameraLookRequested;
+    public event Action<float, float> CameraLookRequested;
     public event Action BoostRequested;
 
-    // Retrieves the component responsible for reading player input.
+    // Retrieves the components responsible for player input and networking.
     private void Awake()
     {
         inputController = GetComponent<PlayerInputController>();
+        networkPlayer = GetComponent<NetworkPlayer>();
     }
 
-    // Processes local input and publishes gameplay requests.
+    // Processes local input and publishes camera and gameplay requests.
     private void Update()
     {
         MatchManager match = MatchManager.Instance;
@@ -36,7 +38,19 @@ public class PlayerController : MonoBehaviour
         float yawDelta = look.x * mouseSensitivity;
         float pitchDelta = look.y * mouseSensitivity;
 
-        CameraLookRequested?.Invoke(pitchDelta);
+        if (networkPlayer != null)
+        {
+            yawDelta = Mathf.Clamp(
+                yawDelta,
+                -networkPlayer.MaximumYawPerUpdate,
+                networkPlayer.MaximumYawPerUpdate
+            );
+        }
+
+        CameraLookRequested?.Invoke(
+            yawDelta,
+            pitchDelta
+        );
 
         MovementRequested?.Invoke(
             movement,
